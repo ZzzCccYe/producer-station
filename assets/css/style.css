@@ -626,6 +626,38 @@ details.interview .ans .frame{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px
 .mini-list li{position:relative;padding-left:14px;font-size:11.5px;line-height:1.65;color:var(--ink-2)}
 .mini-list li::before{content:"";position:absolute;left:0;top:.65em;width:4px;height:1px;background:var(--red)}
 
+/* ---------- flow / review ---------- */
+.pipeline{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;line-height:1.6}
+.pipeline a{padding:3px 7px;border:1px solid var(--line);background:var(--paper);color:var(--ink-2);transition:.18s}
+.pipeline a:hover{border-color:var(--ink);color:var(--red)}
+.pipeline span{color:var(--muted);font-family:var(--mono);font-size:9px}
+
+.flow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.flow-step{
+  display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);
+  border-top:3px solid var(--red);padding:22px;transition:.2s;min-width:0;
+}
+.flow-step:hover{transform:translateY(-2px);box-shadow:var(--shadow-sm);border-color:var(--line-2);border-top-color:var(--red)}
+.flow-top{display:flex;justify-content:space-between;align-items:baseline}
+.flow-no{font:600 30px/1 var(--serif);color:var(--red);letter-spacing:-.02em}
+.flow-en{font:8px var(--mono);letter-spacing:.14em;color:var(--muted)}
+.flow-step h3{font:600 25px/1.3 var(--serif);margin:8px 0 4px}
+.flow-q{font-size:12px;color:var(--ink-2);line-height:1.7;min-height:40px}
+.flow-deliver{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:12px 0;padding-top:10px;border-top:1px solid var(--line)}
+.flow-deliver b{font:9px var(--mono);letter-spacing:.1em;color:var(--muted);margin-right:3px}
+.flow-deliver span{font-size:10px;color:var(--ink-2);background:var(--paper);border:1px solid var(--line);padding:2px 6px}
+.flow-link{margin-top:auto;font:10px var(--mono);color:var(--red);letter-spacing:.06em}
+
+.review-list{margin-top:8px}
+.review-day{border-top:1px solid var(--ink);padding-top:4px;margin-top:22px}
+.review-head{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap;padding:14px 2px}
+.review-head h3{font:600 24px/1.3 var(--serif);margin-top:4px}
+.review-score{font:10px var(--mono);color:var(--muted);letter-spacing:.04em}
+.review-day .quiz{border:0;background:transparent;padding:0 0 8px;border-top:1px solid var(--line)}
+.ring-wrap{position:relative;width:104px;height:104px;flex:0 0 104px}
+.ring-val{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font:600 24px var(--serif)}
+.ring-val small{display:block;font:8px var(--mono);color:var(--muted);letter-spacing:.1em;margin-top:1px}
+
 /* ---------- skills ---------- */
 .skill-top{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:20px;align-items:stretch}
 .radar-card{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px}
@@ -889,6 +921,7 @@ textarea.input{height:auto;min-height:110px;padding:10px;line-height:1.7;resize:
   .track-grid{grid-template-columns:1fr}
   .track-cols{grid-template-columns:1fr;gap:16px}
   .track-foot{grid-template-columns:1fr}
+  .flow-grid{grid-template-columns:1fr}
 }
 @media (max-width:640px){
   .topbar{height:66px;padding:0 16px;gap:10px}

@@ -1,26 +1,23 @@
 /* =========================================================
-   制片舱 · 应用逻辑
-   无依赖、离线可用、localStorage 保存
+   制片舱 · 学习站应用逻辑
+   仅保留：课程 / 流程 / 复习 / 工具 / 术语
    ========================================================= */
 (function () {
   'use strict';
 
   var DATA = window.PS_DATA;
   var PUBLIC = !!window.PS_PUBLIC;
-  var STORE = 'producer-station-v1';
+  var STORE = 'producer-station-learning-v1';
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
   var nf = new Intl.NumberFormat('zh-CN');
 
-  /* ---------- 基础工具 ---------- */
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
-  function round(n) { return Math.round(n); }
-  function pct(n) { return Math.round(n); }
   function money(n) { return '¥' + nf.format(Math.round(n || 0)); }
   function wan(n) {
     var v = Number(n) || 0;
@@ -61,32 +58,17 @@
   }
 
   /* ---------- 状态 ---------- */
-  function defaultSkills() {
-    var out = {};
-    DATA.skills.domains.forEach(function (d) {
-      d.skills.forEach(function (s) { out[s.id] = s.value; });
-    });
-    return out;
-  }
   function defaultState() {
-    var r = DATA.resume;
     return {
-      version: 1,
+      version: 2,
       theme: 'light',
-      profile: {
-        name: r.name, city: r.city, target: r.target, current: r.current,
-        salary: r.salary, phone: r.phone, email: r.email,
-        availability: r.availability, summary: r.summary
-      },
       progress: { days: {} },
-      skills: defaultSkills(),
       tools: {
         budget: clone(DATA.defaults.budget),
         schedule: clone(DATA.defaults.schedule),
         recoup: clone(DATA.defaults.recoup)
       },
-      ui: { glossaryCat: '全部' },
-      resumeText: r.resumeText
+      ui: { glossaryCat: '全部' }
     };
   }
   function loadState() {
@@ -97,74 +79,54 @@
       var s = JSON.parse(raw);
       if (!s || typeof s !== 'object') return base;
       if (s.theme === 'dark') base.theme = 'dark';
-      if (s.profile && typeof s.profile === 'object') Object.assign(base.profile, s.profile);
       if (s.progress && s.progress.days) base.progress = s.progress;
-      if (s.skills && typeof s.skills === 'object') {
-        Object.keys(base.skills).forEach(function (k) {
-          if (typeof s.skills[k] === 'number') base.skills[k] = clamp(s.skills[k], 0, 4);
-        });
-      }
       if (s.tools) {
         ['budget', 'schedule', 'recoup'].forEach(function (k) {
-          if (s.tools[k] && typeof s.tools[k] === 'object') {
-            base.tools[k] = Object.assign(base.tools[k], s.tools[k]);
-          }
+          if (s.tools[k] && typeof s.tools[k] === 'object') base.tools[k] = Object.assign(base.tools[k], s.tools[k]);
         });
-        if (base.tools.budget.staff && !Array.isArray(base.tools.budget.staff)) {
-          base.tools.budget.staff = clone(DATA.defaults.budget.staff);
-        }
       }
       if (s.ui && s.ui.glossaryCat) base.ui.glossaryCat = s.ui.glossaryCat;
-      if (typeof s.resumeText === 'string') base.resumeText = s.resumeText;
-      base.progress.days = base.progress.days || {};
       return base;
-    } catch (e) {
-      return base;
-    }
+    } catch (e) { return base; }
   }
   var state = loadState();
   var openUnits = {};
   var currentRoute = 'home';
 
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* 本地存储不可用时静默 */ }
+    try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* ignore */ }
     updateRail();
   }
   function dayData(id) {
     var key = String(id);
-    if (!state.progress.days[key]) {
-      state.progress.days[key] = { learned: [], quiz: { answers: {}, best: 0 }, task: false };
-    }
+    if (!state.progress.days[key]) state.progress.days[key] = { learned: [], quiz: { answers: {}, best: 0 }, task: false };
     var d = state.progress.days[key];
     if (!Array.isArray(d.learned)) d.learned = [];
     if (!d.quiz) d.quiz = { answers: {}, best: 0 };
     if (!d.quiz.answers) d.quiz.answers = {};
     return d;
   }
-  function isLearned(dayId, unitId) { return dayData(dayId).learned.indexOf(unitId) > -1; }
   function quizStats(dayId) {
     var d = dayData(dayId);
-    var qs = DATA.course.find(function (x) { return x.id === +dayId; }).quiz;
+    var c = DATA.course.find(function (x) { return x.id === +dayId; });
     var correct = 0, answered = 0;
-    qs.forEach(function (q, i) {
+    c.quiz.forEach(function (q, i) {
       if (d.quiz.answers[i] != null) {
         answered++;
         if (d.quiz.answers[i] === q.answer) correct++;
       }
     });
-    return { correct: correct, answered: answered, total: qs.length, best: d.quiz.best || 0 };
+    return { correct: correct, answered: answered, total: c.quiz.length, best: d.quiz.best || 0 };
   }
   function dayPercent(id) {
     var c = DATA.course.find(function (x) { return x.id === +id; });
-    var d = dayData(id);
+    var d = dayData(id), q = quizStats(id);
     var learned = c.units.filter(function (u) { return d.learned.indexOf(u.id) > -1; }).length;
-    var q = quizStats(id);
     return Math.round((learned / c.units.length) * 65 + (q.best / q.total) * 25 + (d.task ? 10 : 0));
   }
   function dayComplete(id) {
     var c = DATA.course.find(function (x) { return x.id === +id; });
-    var d = dayData(id);
-    var q = quizStats(id);
+    var d = dayData(id), q = quizStats(id);
     return c.units.every(function (u) { return d.learned.indexOf(u.id) > -1; }) && q.best >= Math.ceil(q.total * 0.75) && !!d.task;
   }
   function overallPercent() {
@@ -177,23 +139,18 @@
     DATA.course.forEach(function (c) { n += dayData(c.id).learned.length; });
     return n;
   }
-  function domainAvg(domain) {
-    var vals = domain.skills.map(function (s) { return state.skills[s.id] || 0; });
-    return vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+  function bestTotal() {
+    var n = 0;
+    DATA.course.forEach(function (c) { n += quizStats(c.id).best; });
+    return n;
   }
-  function matchScore() {
-    var w = DATA.jd.weights, s = 0, t = 0;
-    DATA.skills.domains.forEach(function (d) {
-      var weight = w[d.id] || 0;
-      s += (domainAvg(d) / 4) * weight;
-      t += weight;
+  function reviewTotals() {
+    var answered = 0, correct = 0, total = 0;
+    DATA.course.forEach(function (c) {
+      var q = quizStats(c.id);
+      answered += q.answered; correct += q.correct; total += q.total;
     });
-    return Math.round((s / t) * 100);
-  }
-  function domainGaps() {
-    return DATA.skills.domains.map(function (d) {
-      return { domain: d, avg: domainAvg(d), target: d.target, gap: d.target - domainAvg(d) };
-    }).sort(function (a, b) { return b.gap - a.gap; });
+    return { answered: answered, correct: correct, total: total };
   }
   function nextDay() {
     for (var i = 0; i < DATA.course.length; i++) {
@@ -206,56 +163,16 @@
     return day.units.find(function (u) { return d.learned.indexOf(u.id) === -1; }) || day.units[0];
   }
 
-  /* ---------- 图表 ---------- */
-  function ringSVG(value, size, stroke, cls) {
+  /* ---------- 通用 ---------- */
+  function ringSVG(value, size, stroke) {
     size = size || 104; stroke = stroke || 8;
-    var r = (size - stroke) / 2;
-    var c = 2 * Math.PI * r;
+    var r = (size - stroke) / 2, c = 2 * Math.PI * r;
     var off = c * (1 - clamp(value, 0, 100) / 100);
-    return '<svg class="' + (cls || '') + '" width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
       '<circle cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" fill="none" stroke="var(--line)" stroke-width="' + stroke + '"/>' +
       '<circle cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" fill="none" stroke="var(--red)" stroke-width="' + stroke + '" stroke-linecap="round" stroke-dasharray="' + c + '" stroke-dashoffset="' + off + '" transform="rotate(-90 ' + size / 2 + ' ' + size / 2 + ')"/>' +
       '</svg>';
   }
-  function radarSVG() {
-    var domains = DATA.skills.domains;
-    var n = domains.length, cx = 170, cy = 162, R = 108;
-    function angle(i) { return -Math.PI / 2 + (i * 2 * Math.PI) / n; }
-    function pt(v, i) {
-      var r = R * (v / 4);
-      return [cx + Math.cos(angle(i)) * r, cy + Math.sin(angle(i)) * r];
-    }
-    function poly(vals) {
-      return vals.map(function (v, i) { return pt(v, i).join(','); }).join(' ');
-    }
-    var grids = [1, 2, 3, 4].map(function (lv) {
-      return '<polygon points="' + poly(domains.map(function () { return lv; })) + '" fill="none" stroke="var(--line)" stroke-width="0.7"/>';
-    }).join('');
-    var axes = domains.map(function (d, i) {
-      var p = pt(4, i);
-      return '<line x1="' + cx + '" y1="' + cy + '" x2="' + p[0] + '" y2="' + p[1] + '" stroke="var(--line)" stroke-width="0.7"/>';
-    }).join('');
-    var values = domains.map(function (d) { return domainAvg(d); });
-    var targets = domains.map(function (d) { return d.target; });
-    var vpoly = '<polygon points="' + poly(values) + '" fill="var(--red)" fill-opacity="0.15" stroke="var(--red)" stroke-width="1.8"/>';
-    var tpoly = '<polygon points="' + poly(targets) + '" fill="none" stroke="var(--ink)" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4 4"/>';
-    var dots = values.map(function (v, i) {
-      var p = pt(v, i);
-      return '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="2.8" fill="var(--red)"/>';
-    }).join('');
-    var labels = domains.map(function (d, i) {
-      var p = pt(4.62, i);
-      var anchor = 'middle';
-      if (Math.cos(angle(i)) > 0.35) anchor = 'start';
-      if (Math.cos(angle(i)) < -0.35) anchor = 'end';
-      return '<text x="' + p[0] + '" y="' + p[1] + '" text-anchor="' + anchor + '" font-size="10" fill="var(--muted)" font-family="var(--sans)">' + esc(d.name) + '</text>' +
-        '<text x="' + p[0] + '" y="' + (p[1] + 12) + '" text-anchor="' + anchor + '" font-size="9" fill="var(--ink)" font-family="var(--mono)">' + domainAvg(d).toFixed(1) + ' / ' + d.target + '</text>';
-    }).join('');
-    return '<svg class="radar-svg" viewBox="0 0 340 324" role="img" aria-label="能力雷达图">' +
-      grids + axes + tpoly + vpoly + dots + labels + '</svg>';
-  }
-
-  /* ---------- 共享组件 ---------- */
   function pageHead(eyebrow, title, lead, side) {
     return '<div class="page-head"><div><span class="eyebrow">' + esc(eyebrow) + '</span><h2>' + title + '</h2>' +
       (lead ? '<p class="lead">' + lead + '</p>' : '') + '</div>' +
@@ -265,51 +182,37 @@
     return '<div class="field"><label for="' + id + '">' + esc(label) + (unit ? ' <span class="unit">(' + esc(unit) + ')</span>' : '') + '</label>' +
       '<input class="input" type="number" id="' + id + '" value="' + value + '" step="' + (step || '1') + '" min="0" inputmode="decimal"></div>';
   }
-  function dayLabel(id) {
-    var d = DATA.course.find(function (x) { return x.id === +id; });
-    return d ? d.day + ' · ' + d.title : '';
-  }
 
   /* ---------- 路由 ---------- */
+  var TITLES = {
+    home: '总览', course: '学习路径', flow: '流程地图', review: '复习自测',
+    tools: '制片工具箱', glossary: '术语词典'
+  };
+  var VIEWS = {};
   function parseHash() {
     var h = (location.hash || '').replace(/^#\/?/, '');
     var parts = h.split('/');
     return { name: parts[0] || 'home', param: parts[1] || '' };
   }
-  var TITLES = {
-    home: ['PRODUCER STATION', '总览'],
-    course: ['5-DAY ROADMAP', '学习路径'],
-    job: ['TARGET ROLE', '岗位解码'],
-    tracks: ['TRACK MAP', '赛道地图'],
-    skills: ['CAPABILITY', '能力诊断'],
-    tools: ['TOOLKIT', '制片工具箱'],
-    glossary: ['GLOSSARY', '术语词典'],
-    profile: ['PROFILE', '我的档案']
-  };
   function render(opts) {
     opts = opts || {};
     var r = parseHash();
     currentRoute = r.name;
     var view = VIEWS[r.name] || VIEWS.home;
     var out;
-    try {
-      out = view(r.param);
-    } catch (e) {
-      out = { html: '<div class="card"><h2>页面加载出错</h2><p class="small">' + esc(e.message) + '</p><p class="small">请刷新页面，或在“我的档案”中重置数据。</p></div>' };
+    try { out = view(r.param); } catch (e) {
+      out = { html: '<div class="card"><h2>页面加载出错</h2><p class="small">' + esc(e.message) + '</p></div>' };
     }
     $('#view').innerHTML = out.html;
     if (out.mount) out.mount();
-
-    var t = TITLES[r.name] || TITLES.home;
-    var title = t[1];
+    var title = TITLES[r.name] || '总览';
     if (r.name === 'day') {
       var c = DATA.course.find(function (x) { return x.id === +r.param; });
-      if (c) { title = 'Day ' + c.id + ' · ' + c.title; t = ['COURSE', title]; }
+      if (c) title = 'Day ' + c.id + ' · ' + c.title;
     }
     $('#page-eyebrow').textContent = r.name === 'day' ? 'COURSE' : 'PRODUCER STATION';
     $('#page-title').textContent = title;
     document.title = title + ' · 制片舱';
-
     $$('.nav-item').forEach(function (a) {
       var route = a.getAttribute('data-route');
       a.classList.toggle('active', route === r.name || (r.name === 'day' && route === 'course'));
@@ -324,99 +227,85 @@
   }
   function updateRail() {
     var p = overallPercent();
-    var rp = $('#rail-percent'), rb = $('#rail-bar'), av = $('#avatar');
+    var rp = $('#rail-percent'), rb = $('#rail-bar');
     if (rp) rp.textContent = p + '%';
     if (rb) rb.style.width = p + '%';
-    if (av) av.textContent = (state.profile.name || '我').trim().slice(0, 1) || '我';
   }
 
-  /* ---------- 视图：总览 ---------- */
-  var VIEWS = {};
-
+  /* ---------- 总览 ---------- */
   VIEWS.home = function () {
-    var nd = nextDay(), nu = nextUnit(nd), op = overallPercent(), ms = matchScore();
-    var gaps = domainGaps().filter(function (g) { return g.gap > 0.2; }).slice(0, 3);
+    var nd = nextDay(), nu = nextUnit(nd), op = overallPercent();
+    var done = DATA.course.filter(function (c) { return dayComplete(c.id); }).length;
     var daysHTML = DATA.course.map(function (d) {
       var p = dayPercent(d.id);
       return '<a class="day-tile' + (dayComplete(d.id) ? ' done' : '') + '" href="#/day/' + d.id + '">' +
         '<span class="n">' + d.day + '</span><h4>' + esc(d.title) + '</h4><p>' + esc(d.subtitle) + '</p>' +
         '<div class="progress"><i style="width:' + p + '%"></i></div><div class="pct">' + p + '% · ' + d.units.length + ' 单元</div></a>';
     }).join('');
-    var gapsHTML = gaps.map(function (g) {
-      return '<a class="gap-mini-row" href="#/skills"><div class="t">' + esc(g.domain.name) +
-        '<small>' + esc(g.domain.desc) + '</small></div><div class="v">差 ' + g.gap.toFixed(1) + ' 档</div></a>';
-    }).join('') || '<div class="gap-mini-row"><div class="t">所有能力已达标<small>继续保持并做作品。</small></div><div class="v ok">达标</div></div>';
+    var pipeline = DATA.flow.map(function (f) { return '<a href="#/day/' + f.day + '">' + esc(f.name) + '</a>'; }).join('<span>→</span>');
 
     return {
       html:
-        '<section class="hero">' +
-        '<div class="hero-copy">' +
-        '<span class="eyebrow">PERSONAL PRODUCER LAB · 2026</span>' +
-        '<h2>从视效统筹，<br>到能扛<em>全链路</em>的<span class="keep">制片人。</span></h2>' +
-        '<p class="hero-sub">' + (PUBLIC
-          ? '从视效统筹出发，把后期统筹的能力，接到前期开发、融资分账、宣发，以及短剧 / 信息流的批量生产上。'
-          : '你已经在 多部剧集里管过预算、外包、排期与交付。接下来要补的不是“从零学制片”，而是把后期统筹的能力，接到前期开发、融资分账、宣发，以及短剧 / 信息流的批量生产上。') + '</p>' +
-        '<div class="hero-actions"><a class="btn" href="#/day/' + nd.id + '">继续 Day ' + nd.id + ' · ' + esc(nd.title) + '</a>' +
-        '<a class="btn ghost" href="#/skills">做能力诊断 <span class="icon-arrow">↗</span></a>' +
-        '<a class="btn ghost" href="#/tracks">看四条赛道</a></div>' +
-        '<div class="hero-meta">' + (PUBLIC
-          ? '<div><b>4</b><span>条制片赛道</span></div><div><b>40</b><span>个知识单元</span></div><div><b>25h</b><span>课程总量</span></div><div><b>90</b><span>天行动计划</span></div>'
-          : '<div><b>5</b><span>部上线项目</span></div><div><b>2.5</b><span>年统筹经验</span></div><div><b>40</b><span>个知识单元</span></div><div><b>25h</b><span>课程总量</span></div>') + '</div>' +
-        '</div>' +
-        '<div class="hero-visual"><div class="callsheet">' +
+        '<section class="hero"><div class="hero-copy">' +
+        '<span class="eyebrow">5-DAY PRODUCER LAB</span>' +
+        '<h2>把制片，<br>从一句话学到<em>上映</em>。</h2>' +
+        '<p class="hero-sub">5 天、40 个知识单元：从项目策划、融资、制作、宣发到电影节与回收，搭起制片人的完整知识框架。不是“看完就算”，每天都留下一个可执行的交付物。</p>' +
+        '<div class="hero-actions"><a class="btn" href="#/day/' + nd.id + '">开始 Day ' + nd.id + ' · ' + esc(nd.title) + '</a>' +
+        '<a class="btn ghost" href="#/course">看学习路径</a><a class="btn ghost" href="#/review">复习自测</a></div>' +
+        '<div class="hero-meta"><div><b>5</b><span>天课程</span></div><div><b>40</b><span>个知识单元</span></div><div><b>20</b><span>道自测</span></div><div><b>4</b><span>个配套工具</span></div></div>' +
+        '</div><div class="hero-visual"><div class="callsheet">' +
         '<div class="callsheet-top"><span>PRODUCER STATION</span><b>NO. 001</b></div>' +
-        '<div class="callsheet-title">今日通告<small>CALL SHEET / PERSONAL PROJECT</small></div>' +
+        '<div class="callsheet-title">今日学习<small>STUDY CALL SHEET</small></div>' +
         '<dl class="cs-rows">' +
-        '<div class="cs-row"><dt>项目</dt><dd>个人制片转型计划</dd></div>' +
+        '<div class="cs-row"><dt>课程</dt><dd>5 天制片基础</dd></div>' +
         '<div class="cs-row"><dt>单元</dt><dd>' + esc(nd.day) + ' · ' + esc(nd.title) + '</dd></div>' +
-        '<div class="cs-row"><dt>到场</dt><dd>' + (PUBLIC ? '匿名制片人 · 本地' : esc(state.profile.name) + ' · ' + esc(state.profile.city)) + '</dd></div>' +
         '<div class="cs-row"><dt>目标</dt><dd>完成「' + esc(nu.title.split('：')[0]) + '」</dd></div>' +
+        '<div class="cs-row"><dt>方法</dt><dd>看 → 记 → 练 → 测</dd></div>' +
         '<div class="cs-row"><dt>备注</dt><dd>先完成，再完美。</dd></div>' +
         '</dl><div class="cs-stamp">IN PROGRESS</div><div class="cs-bars"><i></i><i></i><i></i><i></i></div>' +
         '</div></div></section>' +
 
         '<div class="stat-strip">' +
         '<div class="stat"><b>' + op + '<small>%</small></b><span>课程总进度</span></div>' +
-        '<div class="stat"><b>' + ms + '<small>%</small></b><span>目标岗位匹配</span></div>' +
         '<div class="stat"><b>' + learnedCount() + '<small>/40</small></b><span>已掌握知识单元</span></div>' +
-        '<div class="stat"><b>90<small>天</small></b><span>转型行动计划</span></div>' +
-        '</div>' +
+        '<div class="stat"><b>' + bestTotal() + '<small>/20</small></b><span>自测最佳题数</span></div>' +
+        '<div class="stat"><b>' + done + '<small>/5</small></b><span>已完成天数</span></div></div>' +
 
         '<div class="home-grid">' +
-        '<article class="card focus-card"><div class="focus-head"><div><span class="eyebrow">NEXT SCENE</span>' +
-        '<h3>Day ' + nd.id + ' · ' + esc(nd.title) + '</h3></div><span class="tag red">下一场</span></div>' +
+        '<article class="card focus-card"><div class="focus-head"><div><span class="eyebrow">NEXT LESSON</span>' +
+        '<h3>Day ' + nd.id + ' · ' + esc(nd.title) + '</h3></div><span class="tag red">下一课</span></div>' +
         '<p class="focus-desc">' + esc(nd.desc) + '</p>' +
         '<div class="progress"><i style="width:' + dayPercent(nd.id) + '%"></i></div>' +
         '<div class="small muted">下一单元：' + esc(nu.no) + ' ' + esc(nu.title) + ' · ' + nu.min + ' 分钟</div>' +
         '<div class="focus-actions"><a class="btn sm" href="#/day/' + nd.id + '">进入课程</a>' +
-        '<a class="btn ghost sm" href="#/job">看岗位要求</a></div></article>' +
-        '<article class="card"><div class="focus-head"><div><span class="eyebrow">GAP ANALYSIS</span><h3>还差的三块</h3></div>' +
-        '<a class="small muted" href="#/skills">全部 →</a></div><div class="gap-mini">' + gapsHTML + '</div>' +
-        '<p class="small muted" style="margin-top:14px">' + (PUBLIC ? '基于初始能力自评，可在能力诊断里改。' : '基于你的简历初评，可在能力诊断里改。') + '</p></article>' +
-        '</div>' +
+        '<a class="btn ghost sm" href="#/flow">看流程地图</a></div></article>' +
+        '<article class="card"><div class="focus-head"><div><span class="eyebrow">PRODUCTION FLOW</span><h3>七个阶段</h3></div>' +
+        '<a class="small muted" href="#/flow">全部 →</a></div>' +
+        '<p class="small" style="color:var(--ink-2);line-height:1.8">制片不是一条直线：开发、融资、筹备、拍摄、后期、宣发、回收互相牵制。先知道每一段要交什么，再学怎么交。</p>' +
+        '<div class="pipeline" style="margin-top:16px">' + pipeline + '</div></article></div>' +
 
         '<section class="sec"><div class="sec-head"><h3>5 天，搭起制片人的骨架</h3><span class="sec-no">ROADMAP / 01—05</span></div>' +
         '<div class="day-strip">' + daysHTML + '</div></section>' +
 
         '<div class="home-grid">' +
-        '<article class="card"><div class="sec-head" style="margin-bottom:12px"><h3 style="font-size:20px">你的底牌</h3><span class="sec-no">TRANSFERABLE</span></div>' +
+        '<article class="card"><div class="sec-head" style="margin-bottom:12px"><h3 style="font-size:20px">怎么学</h3><span class="sec-no">METHOD</span></div>' +
         '<div class="gap-mini">' +
-        DATA.transferable.slice(0, 3).map(function (t) {
-          return '<div class="gap-mini-row"><div class="t">' + esc(t.name) + '<small>' + esc(t.from) + '</small></div><div class="v" style="color:var(--green)">可迁移</div></div>';
-        }).join('') +
-        '</div><p class="small muted" style="margin-top:14px"><a href="#/job" style="color:var(--red)">在岗位解码里看完整映射 →</a></p></article>' +
+        '<div class="gap-mini-row"><div class="t">看 · 建立体感<small>先看视频，不必逐字记笔记。</small></div><div class="v">1</div></div>' +
+        '<div class="gap-mini-row"><div class="t">记 · 抓住重点<small>每单元勾出 3 个能立刻用上的点。</small></div><div class="v">2</div></div>' +
+        '<div class="gap-mini-row"><div class="t">练 · 留下交付物<small>完成实战任务，形成作品或模板。</small></div><div class="v">3</div></div>' +
+        '<div class="gap-mini-row"><div class="t">测 · 验证理解<small>4 道自测 ≥ 75% 再进入下一天。</small></div><div class="v">4</div></div>' +
+        '</div></article>' +
         '<article class="card"><div class="sec-head" style="margin-bottom:6px"><h3 style="font-size:20px">把账算明白</h3><span class="sec-no">TOOLKIT</span></div>' +
         '<a class="tool-mini" href="#/tools"><span class="glyph">01</span><span><b>短视频预算</b><small>单条成本 · 报价 · 毛利</small></span><span class="go">→</span></a>' +
-        '<a class="tool-mini" href="#/tools"><span class="glyph">02</span><span><b>千条级排期</b><small>产能 · WIP · 瓶颈</small></span><span class="go">→</span></a>' +
+        '<a class="tool-mini" href="#/tools"><span class="glyph">02</span><span><b>批量视频排期</b><small>产能 · WIP · 瓶颈</small></span><span class="go">→</span></a>' +
         '<a class="tool-mini" href="#/tools"><span class="glyph">03</span><span><b>票房分账</b><small>回本票房 · 回收瀑布</small></span><span class="go">→</span></a>' +
         '</article></div>' +
 
-        '<div class="quote-card"><span class="qmark">“</span><div><p>制片人的专业性，一半在片场，一半在表格里。你已经能把镜头管到交付，现在要学的，是把钱、人和时间也放进同一张表。</p>' +
-        '<cite>—— 你的转型手记 · 2026</cite></div></div>'
+        '<div class="quote-card"><span class="qmark">“</span><div><p>制片人的专业性，一半在片场，一半在表格里。懂创作的人很多，能把创作装进预算、排期和交付里的人很少。</p><cite>—— 制片舱 · 学习手记</cite></div></div>'
     };
   };
 
-  /* ---------- 视图：学习路径 ---------- */
+  /* ---------- 学习路径 ---------- */
   VIEWS.course = function () {
     var nd = nextDay();
     var list = DATA.course.map(function (d) {
@@ -430,34 +319,30 @@
         '<div class="course-side"><div><div class="pct">' + p + '<small>%</small></div><div class="meta">' + d.units.length + ' 单元 · ' + d.quiz.length + ' 自测</div></div>' +
         '<div class="meta">' + esc(d.duration) + '<br>' + (dayComplete(d.id) ? '已完成 ✓' : '进行中') + '</div></div></a>';
     }).join('');
-
     return {
       html: pageHead('5-DAY ROADMAP', '学习路径', '25 小时课程不是“看完就算”。每一天按「看 → 记 → 练 → 测」走一遍，最后留下一个可展示的交付物。',
         '<a class="btn" href="#/day/' + nd.id + '">继续 Day ' + nd.id + ' →</a>') +
         '<div class="card" style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">' +
         '<div style="flex:1;min-width:220px"><div style="display:flex;justify-content:space-between;margin-bottom:8px"><span class="small muted">总进度</span><b class="mono" style="font-size:12px">' + overallPercent() + '%</b></div>' +
         '<div class="progress"><i style="width:' + overallPercent() + '%"></i></div></div>' +
-        '<div class="small muted">视频文件在本机 E 盘 · 每节约 5 小时 · 可 1.25–1.5 倍速观看</div></div>' +
+        '<div class="small muted">视频在本机 E 盘 · 每节约 5 小时 · 可 1.25–1.5 倍速观看</div></div>' +
         '<div class="learn-steps">' +
         '<div class="learn-step"><span class="k">STEP 01</span><b>看</b><p>先看视频建立体感，不必逐字记笔记。</p></div>' +
         '<div class="learn-step"><span class="k">STEP 02</span><b>记</b><p>每单元勾出 3 个能立刻用上的点。</p></div>' +
         '<div class="learn-step"><span class="k">STEP 03</span><b>练</b><p>完成实战任务，留下可展示的交付物。</p></div>' +
         '<div class="learn-step"><span class="k">STEP 04</span><b>测</b><p>4 道自测 ≥ 75%，再进入下一天。</p></div>' +
         '</div>' +
-        '<section class="sec"><div class="sec-head"><h3>课程清单</h3><span class="sec-no">05 DAYS / 40 UNITS</span></div>' +
-        '<div class="course-list">' + list + '</div></section>' +
-        '<div class="insight-box" style="margin-top:28px"><b>怎么用这套课：</b>你不需要按顺序看完 25 小时。优先看 Day 1–2 补“算账与项目语言”，Day 3 只看与你后期经验不同的部分，Day 4–5 在求职前集中看。每学完一天，用当天的任务产出一个文件，90 天后就是作品集。</div>'
+        '<section class="sec"><div class="sec-head"><h3>课程清单</h3><span class="sec-no">05 DAYS / 40 UNITS</span></div><div class="course-list">' + list + '</div></section>' +
+        '<div class="insight-box" style="margin-top:28px"><b>怎么用这套课：</b>先按顺序看 Day 1–2，建立“项目 + 钱”的框架；Day 3 重点看筹备、通告、成本与后期；Day 4–5 放在项目接近完成时看。每学完一天，用当天任务产出一个文件。</div>'
     };
   };
 
-  /* ---------- 视图：单日课程 ---------- */
+  /* ---------- 单日课程 ---------- */
   VIEWS.day = function (param) {
     var day = DATA.course.find(function (x) { return x.id === +param; }) || DATA.course[0];
-    var d = dayData(day.id);
-    var p = dayPercent(day.id);
-    var q = quizStats(day.id);
-    var hasOpenUnit = day.units.some(function (u) { return openUnits[u.id] !== undefined; });
-    if (!hasOpenUnit) openUnits[day.units[0].id] = true;
+    var d = dayData(day.id), p = dayPercent(day.id), q = quizStats(day.id);
+    var hasOpen = day.units.some(function (u) { return openUnits[u.id] !== undefined; });
+    if (!hasOpen) openUnits[day.units[0].id] = true;
 
     var unitsHTML = day.units.map(function (u) {
       var learned = d.learned.indexOf(u.id) > -1;
@@ -474,8 +359,7 @@
     }).join('');
 
     var quizHTML = day.quiz.map(function (qq, qi) {
-      var answered = d.quiz.answers[qi] != null;
-      var chosen = d.quiz.answers[qi];
+      var answered = d.quiz.answers[qi] != null, chosen = d.quiz.answers[qi];
       var opts = qq.options.map(function (o, oi) {
         var cls = '';
         if (answered && oi === qq.answer) cls = ' correct';
@@ -490,6 +374,12 @@
 
     var prev = DATA.course.find(function (x) { return x.id === day.id - 1; });
     var next = DATA.course.find(function (x) { return x.id === day.id + 1; });
+    var video = PUBLIC
+      ? '<div class="video-banner"><span class="tag amber">VIDEO</span><div class="vi"><b>课程视频仅本地学习使用</b><small>公开版不包含 5 节课程视频文件（版权与体积原因）。</small></div></div>'
+      : '<div class="video-banner"><button class="play" data-action="play-video" data-day="' + day.id + '" aria-label="播放课程">▶</button>' +
+        '<div class="vi"><b>' + esc(day.file) + '</b><small>' + esc(day.video) + '</small></div>' +
+        '<div class="vb-actions"><button class="btn sm" data-action="play-video" data-day="' + day.id + '">浏览器播放</button>' +
+        '<button class="btn ghost sm" data-action="copy-path" data-path="' + esc(day.video) + '">复制路径</button></div></div>';
 
     return {
       html:
@@ -500,21 +390,15 @@
         '<h2>' + esc(day.title) + '</h2><p class="sub">' + esc(day.desc) + '</p>' +
         '<div class="day-meta"><span><b>' + day.units.length + '</b> 个知识单元</span><span><b>' + day.quiz.length + '</b> 道自测</span><span><b>' + day.task.criteria.length + '</b> 条验收标准</span><span><b>约 ' + Math.round(day.minutes / 60) + '</b> 小时视频</span></div>' +
         '<div class="day-hero-actions">' + (PUBLIC ? '<span class="tag amber">课程视频仅本地</span>' : '<button class="btn" data-action="play-video" data-day="' + day.id + '">▶ 播放课程</button>') +
-        '<a class="btn ghost" href="#/job">这天对应岗位的哪条要求？</a></div>' +
-        '<div class="day-progress-line"><div class="progress"><i id="day-progress-bar" style="width:' + p + '%"></i></div><span id="day-progress-text">' + p + '%</span></div>' +
-        '</section>' +
+        '<a class="btn ghost" href="#/review">去复习自测</a></div>' +
+        '<div class="day-progress-line"><div class="progress"><i id="day-progress-bar" style="width:' + p + '%"></i></div><span id="day-progress-text">' + p + '%</span></div></section>' +
 
         '<section class="sec"><div class="sec-head"><h3>学完这一天，你应该能</h3><span class="sec-no">OBJECTIVES</span></div>' +
         '<div class="goal-grid">' + day.goals.map(function (g, i) {
           return '<div class="goal-item"><span class="gn">0' + (i + 1) + '</span><p>' + esc(g) + '</p></div>';
         }).join('') + '</div></section>' +
 
-        (PUBLIC
-          ? '<div class="video-banner"><span class="tag amber">VIDEO</span><div class="vi"><b>课程视频仅本地学习使用</b><small>公开版不包含 5 节课程视频文件（版权与体积原因）。</small></div></div>'
-          : '<div class="video-banner"><button class="play" data-action="play-video" data-day="' + day.id + '" aria-label="播放课程">▶</button>' +
-            '<div class="vi"><b>' + esc(day.file) + '</b><small>' + esc(day.video) + '</small></div>' +
-            '<div class="vb-actions"><button class="btn sm" data-action="play-video" data-day="' + day.id + '">浏览器播放</button>' +
-            '<button class="btn ghost sm" data-action="copy-path" data-path="' + esc(day.video) + '">复制路径</button></div></div>') +
+        video +
 
         '<section class="sec"><div class="sec-head"><h3>知识地图</h3><span class="sec-no">' + day.units.length + ' UNITS · 点击展开</span></div>' +
         '<div class="unit-list">' + unitsHTML + '</div></section>' +
@@ -532,7 +416,7 @@
         '<div class="quiz-foot"><span class="result">答对 ' + Math.ceil(q.total * 0.75) + ' 题即可通过这一天。</span>' +
         '<button class="btn ghost sm" data-action="quiz-reset" data-day="' + day.id + '">重做自测</button></div></div></section>' +
 
-        '<div class="insight-box" style="margin-top:24px"><b>与目标岗位的连接：</b>' + esc(day.jobLink) + '</div>' +
+        '<div class="insight-box" style="margin-top:24px"><b>学完这一天的建议：</b>把任务交付物存进一个固定文件夹，命名「Day0X-项目名-日期」。下一次做项目时，直接把它改成模板，而不是从零开始。</div>' +
 
         '<div class="day-nav">' + (prev ? '<a href="#/day/' + prev.id + '"><small>← PREVIOUS</small><b>Day ' + prev.id + ' · ' + esc(prev.title) + '</b></a>' : '<span></span>') +
         (next ? '<a class="next" href="#/day/' + next.id + '"><small>NEXT →</small><b>Day ' + next.id + ' · ' + esc(next.title) + '</b></a>' : '<a class="next" href="#/course"><small>NEXT →</small><b>回到学习路径</b></a>') +
@@ -540,205 +424,62 @@
     };
   };
 
-  /* ---------- 视图：岗位解码 ---------- */
-  VIEWS.job = function () {
-    var ms = matchScore();
-    var jd = DATA.jd;
-    var respHTML = jd.responsibilities.map(function (r, i) {
-      return '<div class="resp"><p><span class="mono red" style="font-size:10px;margin-right:6px">0' + (i + 1) + '</span>' + esc(r.text) + '</p>' +
-        '<div class="map"><b>' + esc(r.map) + '</b><br>' + esc(r.note) + '</div></div>';
+  /* ---------- 流程地图 ---------- */
+  VIEWS.flow = function () {
+    var cards = DATA.flow.map(function (f) {
+      return '<a class="flow-step" href="#/day/' + f.day + '">' +
+        '<div class="flow-top"><span class="flow-no">' + f.no + '</span><span class="flow-en">' + esc(f.en) + '</span></div>' +
+        '<h3>' + esc(f.name) + '</h3><p class="flow-q">' + esc(f.question) + '</p>' +
+        '<div class="flow-deliver"><b>交付物</b>' + f.deliver.map(function (d) { return '<span>' + esc(d) + '</span>'; }).join('') + '</div>' +
+        '<div class="tags">' + f.keys.map(function (k) { return '<span class="tag">' + esc(k) + '</span>'; }).join('') + '</div>' +
+        '<span class="flow-link">去 Day ' + f.day + ' →</span></a>';
     }).join('');
-    var reqHTML = jd.requirements.map(function (r, i) {
-      return '<tr><td>0' + (i + 1) + '</td><td>' + esc(r.text) + '<div class="small muted" style="margin-top:5px">' + esc(r.note) + '</div></td>' +
-        '<td><span class="fit ' + r.fit + '">' + esc(r.label) + '</span></td></tr>';
-    }).join('');
-    var projectsHTML = DATA.resume.projects.map(function (p) {
-      return '<div class="proj-item"><div class="proj-date">' + esc(p.period) + '</div>' +
-        '<div class="proj-main"><b>' + esc(p.name) + '</b><span>' + esc(p.role) + ' · ' + esc(p.type) + '</span></div>' +
-        '<div class="proj-result">' + esc(p.result) + '</div></div>';
-    }).join('');
-    var transHTML = DATA.transferable.map(function (t) {
-      return '<div class="card pad-sm"><div class="eyebrow">TRANSFERABLE</div><h4 style="font:600 16px var(--serif);margin:7px 0 6px">' + esc(t.name) + '</h4>' +
-        '<p class="small muted">' + esc(t.from) + '</p><p class="small" style="margin-top:6px">→ ' + esc(t.to) + '</p>' +
-        '<p class="small green" style="margin-top:8px;border-top:1px solid var(--line);padding-top:7px">' + esc(t.proof) + '</p></div>';
-    }).join('');
-    var rewriteHTML = DATA.rewrites.map(function (r, i) {
-      return '<div style="margin-top:' + (i ? '20px' : '0') + '"><div class="before-after">' +
-        '<div class="ba-box"><div class="ba-label">BEFORE · 简历原文</div><p>' + esc(r.before) + '</p></div>' +
-        '<div class="ba-box after"><div class="ba-label">AFTER · 制片语言</div><p>' + esc(r.after) + '</p></div></div>' +
-        '<p class="small muted" style="margin-top:8px">' + esc(r.why) + '</p></div>';
-    }).join('');
-    var interviewHTML = DATA.interview.map(function (q, i) {
-      return '<details class="interview"><summary><span class="qn">Q' + (i + 1) + '</span><span>' + esc(q.q) + '</span><span class="plus">+</span></summary>' +
-        '<div class="ans">' + esc(q.answer) + '<div class="frame">' + q.frame.map(function (f) { return '<span class="tag">' + esc(f) + '</span>'; }).join('') + '</div></div></details>';
-    }).join('');
-
     return {
-      html: pageHead('TARGET ROLE', '岗位解码', '把招聘 JD 翻译成“能力—证据—差距”。你要证明的不是“我做过后期”，而是“我能对交付结果负责”。',
-        '<a class="btn ghost" href="#/tracks">四条赛道对照</a><a class="btn ghost" href="#/skills">调整能力自评</a>') +
-        '<section class="job-hero"><div class="job-main"><span class="eyebrow">JOB DESCRIPTION</span><h2>' + esc(jd.title) + '</h2>' +
-        '<p class="company">' + esc(jd.company) + ' · ' + esc(jd.salary) + ' · ' + esc(jd.location) + '</p>' +
-        '<div class="tags">' + jd.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' +
-        '<p class="small muted" style="margin-top:16px;max-width:640px">' + esc(jd.intro) + '</p>' +
-        '<p class="small muted" style="margin-top:8px;max-width:640px">这份 JD 是信息流岗，但它要求的排期、台账、交付风险与供应商管理，在短剧与剧集岗位同样通用。</p></div>' +
-        '<div class="job-side"><div class="match-ring"><div class="ring-wrap">' + ringSVG(ms, 104, 8) +
-        '<div class="ring-val">' + ms + '<small>% MATCH</small></div></div>' +
-        '<div class="rmeta"><b>简历初评匹配度</b><span>制作统筹与通用管理是强项；缺口在短剧 / 信息流、宣发与融资。</span></div></div>' +
-        '<a class="btn ghost sm" href="#/profile">更新我的简历</a></div></section>' +
-
-        '<div class="insight-box green" style="margin-top:18px"><b>你不是从零开始：</b>简历里的 6 条工作内容——客户管理、资源维护、预算管理、外包管理、流程优化、风险控制——有 5 条就是制片人的核心职责。你缺的不是“能力”，是“短剧 / 信息流场景的证据”和“前期—融资—宣发的完整闭环”。<a href="#/tracks" style="color:var(--green);text-decoration:underline">看四条赛道怎么选 →</a></div>' +
-
-        '<section class="sec"><div class="sec-head"><h3>JD 原文拆解</h3><span class="sec-no">4 RESPONSIBILITIES</span></div>' +
-        '<div class="resp-list">' + respHTML + '</div>' +
-        '<div class="tags" style="margin-top:14px"><span class="tag green">强匹配 2</span><span class="tag amber">可迁移 2</span><span class="tag red">待补 0</span></div></section>' +
-
-        '<section class="sec"><div class="sec-head"><h3>要求逐条对照</h3><span class="sec-no">6 REQUIREMENTS</span></div>' +
-        '<div class="table-wrap"><table class="req-table"><thead><tr><th>#</th><th>岗位要求</th><th>匹配</th></tr></thead><tbody>' + reqHTML + '</tbody></table></div>' +
-        '<p class="small muted" style="margin-top:10px">' + (PUBLIC
-          ? '“本科优先”是加分项，不是硬门槛。公开版不展示个人履历；你可以用自己的项目、数据和作品集替换。'
-          : '“本科优先”是加分项，不是硬门槛。你的补位材料：多个项目、多部平台 S 级、平台晚会 / 平台 播出、完整后期与外包管理经验。') + '</p></section>' +
-
-        '<section class="sec"><div class="sec-head"><h3>' + (PUBLIC ? '可迁移能力' : '你的简历透视') + '</h3><span class="sec-no">' + (PUBLIC ? 'TRANSFERABLE' : '5 PROJECTS / 2.5 YEARS') + '</span></div>' +
-        (PUBLIC ? '' : '<div class="proj-list">' + projectsHTML + '</div>') +
-        '<div class="grid grid-3" style="margin-top:16px">' + transHTML + '</div></section>' +
-
-        '<section class="sec"><div class="sec-head"><h3>简历改写：从“做过”到“能扛”</h3><span class="sec-no">RESUME REWRITE</span></div>' +
-        '<div class="insight-box" style="margin-bottom:16px"><b>用法：</b>把方括号里的 X 换成你的真实数字；没有数据就删掉，不要编。每条经历尽量写成“动作 + 对象 + 方法 + 结果”。</div>' +
-        rewriteHTML + '</section>' +
-
-        '<section class="sec"><div class="sec-head"><h3>面试题库</h3><span class="sec-no">12 QUESTIONS</span></div>' +
-        '<p class="small muted" style="margin-bottom:10px">先自己答一遍，再看参考。不要背答案，记框架。</p>' +
-        '<div>' + interviewHTML + '</div></section>' +
-
-        '<div class="quote-card" style="margin-top:28px"><span class="qmark">“</span><div><p>面试官不怀疑你能不能干活，他怀疑的是：把你放进“千条级、日更、随时改”的流水线，你会不会崩。你要用产能模型、台账和预案回答他。</p><cite>—— 岗位解码笔记</cite></div></div>'
+      html: pageHead('PRODUCTION FLOW', '流程地图', '一个项目从开发到回收，要经过七个阶段。每个阶段都有明确的交付物；先知道“交什么”，再学“怎么做”。',
+        '<a class="btn ghost" href="#/course">回到课程</a>') +
+        '<div class="insight-box"><b>不要把它当成一条直线：</b>开发期要预判融资，拍摄期要预判后期，宣发期要回看定位。制片人的工作，是在每个阶段为下一阶段留余地。</div>' +
+        '<div class="flow-grid" style="margin-top:18px">' + cards + '</div>' +
+        '<div class="quote-card" style="margin-top:28px"><span class="qmark">“</span><div><p>项目不是“拍完就结束”，而是“交到观众手里、钱回到投资人手里”才算闭环。流程地图的价值，是让你在任何一个节点都知道下一步是什么。</p><cite>—— 流程地图笔记</cite></div></div>'
     };
   };
 
-  /* ---------- 视图：赛道地图 ---------- */
-  VIEWS.tracks = function () {
-    var T = DATA.tracks;
-    var cards = T.items.map(function (t, i) {
-      return '<a class="track-card" href="#track-' + t.id + '" data-action="jump" data-target="track-' + t.id + '" style="--track-color:' + t.color + '">' +
-        '<div class="track-card-top"><span class="eyebrow">0' + (i + 1) + ' / ' + esc(t.en) + '</span><span class="track-fit">' + t.fit + '<small>%</small></span></div>' +
-        '<h3>' + esc(t.name) + '</h3><p>' + esc(t.tagline) + '</p>' +
-        '<div class="track-stats">' + t.stats.map(function (s) {
-          return '<div><span>' + esc(s.k) + '</span><b>' + esc(s.v) + '</b></div>';
-        }).join('') + '</div>' +
-        '<div class="tags">' + t.roles.map(function (r) { return '<span class="tag">' + esc(r) + '</span>'; }).join('') + '</div>' +
-        '<span class="track-link">看差异 <span class="icon-arrow">↓</span></span></a>';
+  /* ---------- 复习自测 ---------- */
+  function reviewQuestion(day, qq, qi) {
+    var d = dayData(day.id);
+    var answered = d.quiz.answers[qi] != null, chosen = d.quiz.answers[qi];
+    var opts = qq.options.map(function (o, oi) {
+      var cls = '';
+      if (answered && oi === qq.answer) cls = ' correct';
+      if (answered && chosen === oi && chosen !== qq.answer) cls = ' wrong';
+      return '<button class="option' + cls + '" data-action="answer" data-day="' + day.id + '" data-q="' + qi + '" data-i="' + oi + '"' +
+        (answered ? ' disabled' : '') + '><span class="ol">' + String.fromCharCode(65 + oi) + '</span><span>' + esc(o) + '</span></button>';
     }).join('');
-
-    var table = '<div class="table-wrap"><table class="track-table"><thead><tr><th>维度</th>' +
-      T.items.map(function (t) { return '<th>' + esc(t.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      T.dimensions.map(function (d) {
-        return '<tr><th scope="row">' + esc(d.label) + '</th>' + T.items.map(function (t) {
-          return '<td>' + esc(t.table[d.key]) + '</td>';
-        }).join('') + '</tr>';
-      }).join('') + '</tbody></table></div>';
-
-    var details = T.items.map(function (t, i) {
-      return '<article class="track-detail" id="track-' + t.id + '" style="--track-color:' + t.color + '">' +
-        '<div class="track-detail-head"><div><span class="eyebrow">0' + (i + 1) + ' / ' + esc(t.en) + '</span><h3>' + esc(t.name) + '</h3><p>' + esc(t.tagline) + '</p></div>' +
-        '<div class="track-fit">' + t.fit + '<small>% 匹配</small></div></div>' +
-        '<div class="track-cols">' +
-        '<div><h4>每天在做什么</h4><ul>' + t.daily.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' +
-        '<div><h4>你的优势</h4><ul>' + t.strengths.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' +
-        '<div><h4>要补的</h4><ul>' + t.gaps.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' +
-        '</div>' +
-        '<div class="track-foot"><div><b>面试会问</b><div class="tags">' + t.interview.map(function (x) { return '<span class="tag">' + esc(x) + '</span>'; }).join('') + '</div></div>' +
-        '<div><b>本地机会</b><p>' + esc(t.qingdao) + '</p></div></div></article>';
+    return '<div class="q" data-q="' + qi + '"><div class="q-title"><span class="qn">Q' + (qi + 1) + '</span><span>' + esc(qq.q) + '</span></div>' +
+      '<div class="options">' + opts + '</div>' +
+      '<div class="explain' + (answered ? ' show' : '') + '">正确答案：' + String.fromCharCode(65 + qq.answer) + ' · ' + esc(qq.explain) + '</div></div>';
+  }
+  VIEWS.review = function () {
+    var t = reviewTotals();
+    var days = DATA.course.map(function (day) {
+      var q = quizStats(day.id);
+      return '<section class="review-day"><div class="review-head"><div><span class="eyebrow">DAY 0' + day.id + '</span><h3>' + esc(day.title) + '</h3></div>' +
+        '<div class="review-score" id="review-score-' + day.id + '">已答 ' + q.answered + '/' + q.total + ' · 答对 ' + q.correct + '</div></div>' +
+        '<div class="quiz" style="border-top:1px solid var(--line)">' + day.quiz.map(function (qq, qi) { return reviewQuestion(day, qq, qi); }).join('') + '</div></section>';
     }).join('');
-
-    var recs = T.recommendation.map(function (r) {
-      return '<div class="card pad-sm"><span class="tag red">' + esc(r.tag) + '</span><h4 style="font:600 20px var(--serif);margin:10px 0 6px">' + esc(r.title) + '</h4>' +
-        '<p class="small" style="color:var(--ink-2);line-height:1.8">' + esc(r.desc) + '</p></div>';
-    }).join('');
-
-    var resumes = T.resumeVersions.map(function (v) {
-      return '<div class="card pad-sm"><span class="eyebrow">' + esc(v.track) + '</span><h4 style="font:600 17px/1.5 var(--serif);margin:8px 0 12px">' + esc(v.headline) + '</h4>' +
-        '<ul class="mini-list">' + v.bullets.map(function (b) { return '<li>' + esc(b) + '</li>'; }).join('') + '</ul></div>';
-    }).join('');
-
-    var q = T.qingdao;
     return {
-      html: pageHead('TRACK MAP', '赛道地图', '同样是制片，电视剧、短剧、信息流、动画的生产逻辑完全不同。用同一份简历投所有岗位，是最容易石沉大海的做法。',
-        '<a class="btn" href="#/job">回到 JD 解码 →</a>') +
-        '<div class="insight-box"><b>先选主线，再改简历：</b>' + (PUBLIC ? '视效统筹背景最匹配电视剧' : '你的履历最匹配电视剧') + '，本地机会最多的是短剧，差异化优势在动画 / 视效，信息流适合练产能。建议投递比例：<b>短剧 50% · 电视剧 25% · 动画 / 视效 25%</b>。</div>' +
-        '<div class="track-grid" style="margin-top:18px">' + cards + '</div>' +
-        '<section class="sec"><div class="sec-head"><h3>一张表看差异</h3><span class="sec-no">COMPARE / 4 TRACKS</span></div>' + table + '</section>' +
-        '<section class="sec"><div class="sec-head"><h3>逐条拆开看</h3><span class="sec-no">DETAILS</span></div>' + details + '</section>' +
-        '<section class="sec"><div class="sec-head"><h3>我的投递策略</h3><span class="sec-no">STRATEGY</span></div><div class="grid grid-4">' + recs + '</div></section>' +
-        '<section class="sec"><div class="sec-head"><h3>三个简历版本</h3><span class="sec-no">ONE PAGE EACH</span></div>' +
-        '<p class="small muted" style="margin-bottom:14px">不要一份简历投所有岗位。保留同一段经历，换“标题 + 前三条”，让 HR 在 10 秒内看到匹配。</p>' +
-        '<div class="grid grid-3">' + resumes + '</div></section>' +
-        '<section class="sec"><div class="card"><div class="sec-head" style="margin-bottom:14px"><h3 style="font-size:22px">本地市场怎么打</h3><span class="sec-no">QINGDAO</span></div>' +
-        '<p class="small" style="color:var(--ink-2);line-height:1.85;max-width:860px">' + esc(q.intro) + '</p>' +
-        '<div class="gap-mini" style="margin-top:14px">' + q.facts.map(function (f) {
-          return '<div class="gap-mini-row"><div class="t">' + esc(f.k) + '</div><div class="small" style="max-width:70%;text-align:right">' + esc(f.v) + '</div></div>';
-        }).join('') + '</div>' +
-        '<div class="insight-box green" style="margin-top:16px"><b>谈薪锚点：</b>' + esc(q.note) + '</div>' +
-        '<div class="focus-actions" style="margin-top:16px"><a class="btn sm" href="#/tools">去拿岗位工具模板</a><a class="btn ghost sm" href="#/profile">改我的简历</a></div></div></section>' +
-        '<div class="quote-card" style="margin-top:28px"><span class="qmark">“</span><div><p>先上车，再换座位。本地的短剧不是“低配电视剧”，它是另一条完整的产品线：周期更短、反馈更快、对制片的全流程能力要求更综合。</p><cite>—— 赛道地图笔记</cite></div></div>'
+      html: pageHead('REVIEW', '复习自测', '把 5 天的 20 道题放在一起，随时回来测。答错会显示解析；答对不代表记住，隔几天再测一次。',
+        '<button class="btn ghost" data-action="review-reset">重做全部</button>') +
+        '<div class="card" style="display:flex;gap:28px;align-items:center;flex-wrap:wrap">' +
+        '<div class="ring-wrap">' + ringSVG(t.total ? Math.round(t.correct / t.total * 100) : 0, 104, 8) +
+        '<div class="ring-val">' + (t.total ? Math.round(t.correct / t.total * 100) : 0) + '<small>% 正确</small></div></div>' +
+        '<div><div class="eyebrow">TOTAL</div><h3 id="review-total" style="font:600 24px var(--serif);margin:7px 0 4px">已答 ' + t.answered + ' / ' + t.total + ' 题 · 答对 ' + t.correct + '</h3>' +
+        '<p class="small muted">答对 ' + t.correct + ' 题。全部答完后，最佳成绩会记入学习进度。</p></div>' +
+        '<div style="margin-left:auto"><a class="btn sm" href="#/course">回到学习路径</a></div></div>' +
+        '<div class="review-list" style="margin-top:18px">' + days + '</div>'
     };
   };
 
-  /* ---------- 视图：能力诊断 ---------- */
-  VIEWS.skills = function () {
-    var gaps = domainGaps();
-    var worst = gaps.slice(0, 3);
-    var strongest = DATA.skills.domains.slice().sort(function (a, b) { return domainAvg(b) - domainAvg(a); }).slice(0, 2);
-    var domainsHTML = DATA.skills.domains.map(function (d, di) {
-      var avg = domainAvg(d);
-      var rows = d.skills.map(function (s) {
-        var v = state.skills[s.id] || 0;
-        var gap = s.target - v;
-        var dots = [0, 1, 2, 3, 4].map(function (n) {
-          var cls = 'dot-btn' + (n <= v ? ' on' : '') + (n === s.target ? ' target' : '');
-          return '<button class="' + cls + '" data-action="rate" data-skill="' + s.id + '" data-value="' + n + '" title="' + esc(DATA.skills.scale[n]) + '" aria-label="' + esc(s.name + ' ' + DATA.skills.scale[n]) + '">' + n + '</button>';
-        }).join('');
-        return '<div class="skill-row"><div class="sname">' + esc(s.name) + '<span class="sdesc">' + esc(s.desc) + '</span></div>' +
-          '<div class="dots">' + dots + '</div>' +
-          '<div class="skill-gap ' + (gap >= 2 ? 'bad' : gap <= 0 ? 'ok' : '') + '">' + (gap > 0 ? '差 ' + gap : '达标') + '</div></div>';
-      }).join('');
-      return '<div class="domain-block" id="domain-' + d.id + '"><div class="domain-head"><span class="dn">0' + (di + 1) + '</span><h4>' + esc(d.name) + ' <span class="small muted">' + esc(d.en) + '</span></h4>' +
-        '<span class="davg">' + avg.toFixed(1) + '<small>/ ' + d.target + '</small></span></div>' + rows + '</div>';
-    }).join('');
-
-    return {
-      html: pageHead('CAPABILITY', '能力诊断', (PUBLIC
-          ? '按目标岗位（执行制片 · 信息流短视频）的 24 项能力自评。初始值按视效统筹背景预填，点圆点改成你的真实判断。'
-          : '按目标岗位（执行制片 · 信息流短视频）的 24 项能力自评。初始值已按你的简历预填，点圆点改成你的真实判断。'),
-        '<button class="btn ghost" data-action="reset-skills">' + (PUBLIC ? '恢复初始评估' : '恢复简历初评') + '</button>') +
-        '<div class="skill-top"><div class="card"><span class="eyebrow">READOUT</span>' +
-        '<h3 style="font:600 24px var(--serif);margin:8px 0 10px">你的能力形状</h3>' +
-        '<p class="small" style="line-height:1.9">强项在 <b>' + strongest.map(function (d) { return esc(d.name) + ' ' + domainAvg(d).toFixed(1); }).join('、') + '</b>，这是你转制片的底气。' +
-        '真正要补的是 <b class="red">' + worst.map(function (g) { return esc(g.domain.name) + '（差 ' + g.gap.toFixed(1) + '）'; }).join('、') + '</b>，它们决定了你能不能从“执行”走到“对项目结果负责”。</p>' +
-        '<div class="insight-box" style="margin-top:16px"><b>别平均用力：</b>制作统筹与通用管理已经达标，继续投入的边际收益很低。未来 90 天，把时间压到宣发（尤其信息流投放）、融资分账和前期开发上。</div>' +
-        '<div class="tags" style="margin-top:16px"><span class="tag">0 未接触</span><span class="tag">1 了解</span><span class="tag">2 能执行</span><span class="tag">3 能独立负责</span><span class="tag">4 能带团队 / 定标准</span></div>' +
-        '<div class="gap-mini" style="margin-top:16px">' +
-        '<a class="gap-mini-row" href="#/day/2"><div class="t">先补融资分账：Day 2 + 票房工具</div><div class="v">去学 →</div></a>' +
-        '<a class="gap-mini-row" href="#/tracks"><div class="t">选赛道：短剧 / 剧集 / 动画，先定投递主线</div><div class="v">去看 →</div></a>' +
-        '<a class="gap-mini-row" href="#/tools"><div class="t">做证据：一张排期表 + 一张单条成本表</div><div class="v">去做 →</div></a>' +
-        '</div></div>' +
-        '<div class="card radar-card"><h4>能力雷达</h4><div class="legend"><span class="l1"><i></i>我的自评</span><span class="l2"><i></i>目标岗位</span></div>' +
-        radarSVG() + '<p class="small muted center" style="margin-top:6px">红色面积越大，越接近目标岗位</p></div></div>' +
-
-        '<section class="sec"><div class="sec-head"><h3>24 项能力</h3><span class="sec-no">CLICK TO RATE</span></div>' +
-        '<div class="insight-box" style="margin-bottom:14px"><b>自评口径：</b>0 没接触过；1 知道概念；2 能在指导下完成；3 能独立负责一个项目 / 模块；4 能带团队、定标准、处理例外。</div>' +
-        domainsHTML + '</section>' +
-
-        '<section class="sec"><div class="sec-head"><h3>90 天补齐计划</h3><span class="sec-no">ACTION PLAN</span></div>' +
-        '<div class="plan-grid">' + DATA.plan.map(function (p) {
-          return '<div class="plan-card" data-phase="' + p.phase + '"><span class="weeks">' + esc(p.weeks) + '</span><h4>' + esc(p.title) + '</h4>' +
-            '<ul>' + p.items.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') + '</ul>' +
-            '<div class="out">交付：' + esc(p.output) + '</div></div>';
-        }).join('') + '</div></section>' +
-
-        '<div class="quote-card" style="margin-top:26px"><span class="qmark">“</span><div><p>能力不是“学出来”的，是“做出来并被验证”的。每补一个缺口，都要留下一个文件、一次复盘或一个可展示的作品。</p><cite>—— 能力诊断笔记</cite></div></div>'
-    };
-  };
-
-  /* ---------- 视图：工具箱 ---------- */
+  /* ---------- 工具箱 ---------- */
   function budgetValues() {
     var b = state.tools.budget;
     return {
@@ -761,17 +502,11 @@
     var total = subtotal + mgmt + tax;
     var per = v.count > 0 ? total / v.count : 0;
     var quote = v.margin < 100 ? per / (1 - v.margin / 100) : per;
-    return {
-      v: v, labor: labor, shoot: shoot, post: post, subtotal: subtotal,
-      mgmt: mgmt, tax: tax, total: total, per: per, quote: quote,
-      profit: (quote - per) * v.count, unitProfit: quote - per
-    };
+    return { v: v, labor: labor, shoot: shoot, post: post, subtotal: subtotal, mgmt: mgmt, tax: tax, total: total, per: per, quote: quote, profit: (quote - per) * v.count, unitProfit: quote - per };
   }
   function budgetResultHTML(r) {
     var total = r.total || 1;
-    var rows = [
-      ['人力', r.labor, 'c1'], ['拍摄', r.shoot, 'c2'], ['后期', r.post, 'c3'], ['管理税费', r.mgmt + r.tax, 'c4']
-    ];
+    var rows = [['人力', r.labor, 'c1'], ['拍摄', r.shoot, 'c2'], ['后期', r.post, 'c3'], ['管理税费', r.mgmt + r.tax, 'c4']];
     return '<div class="result-card"><div class="rc-kicker">MONTHLY BUDGET</div>' +
       '<div class="rc-main">' + money(r.total) + '<small>/ 月</small></div>' +
       '<div class="rc-sub">单条成本 ' + money(r.per) + ' · 建议报价 ' + money(r.quote) + '</div>' +
@@ -783,7 +518,7 @@
         var p = Math.round(x[1] / total * 100);
         return '<div class="bar-row"><span class="bl">' + x[0] + '</span><div class="track"><i class="' + x[2] + '" style="width:' + p + '%"></i></div><span class="bv">' + p + '% · ' + money(x[1]) + '</span></div>';
       }).join('') + '</div>' +
-      '<div class="rc-note">简化模型：人力按整月计，拍摄按天 / 条拆分，管理费与税费按比例计提。报价 = 单条成本 ÷ (1 − 毛利率)。实际报价还要考虑平台账期、返点与税费。</div>' +
+      '<div class="rc-note">简化模型：人力按整月计，拍摄按天 / 条拆分，管理费与税费按比例计提。报价 = 单条成本 ÷ (1 − 毛利率)。</div>' +
       '<div class="rc-actions"><button class="btn" data-action="export" data-kind="budget">导出预算 CSV</button>' +
       '<button class="btn" data-action="tool-reset" data-tool="budget">恢复默认</button></div></div>';
   }
@@ -807,28 +542,20 @@
 
   function scheduleValues() {
     var s = state.tools.schedule;
-    return {
-      target: num(s.target), workdays: num(s.workdays), cycle: num(s.cycle), buffer: num(s.buffer),
-      caps: {
-        script: num(s.caps.script), shoot: num(s.caps.shoot), edit: num(s.caps.edit), review: num(s.caps.review)
-      }
-    };
+    return { target: num(s.target), workdays: num(s.workdays), cycle: num(s.cycle), buffer: num(s.buffer), caps: { script: num(s.caps.script), shoot: num(s.caps.shoot), edit: num(s.caps.edit), review: num(s.caps.review) } };
   }
   function computeSchedule(v) {
     v = v || scheduleValues();
     var demand = v.workdays > 0 ? v.target / v.workdays : 0;
     var names = { script: '脚本', shoot: '拍摄', edit: '剪辑', review: '审核' };
-    var caps = Object.keys(v.caps).map(function (k) {
-      return { key: k, name: names[k], cap: v.caps[k], effective: v.caps[k] * (1 - v.buffer / 100) };
-    });
+    var caps = Object.keys(v.caps).map(function (k) { return { key: k, name: names[k], cap: v.caps[k], effective: v.caps[k] * (1 - v.buffer / 100) }; });
     var bottleneck = caps.reduce(function (a, b) { return b.cap < a.cap ? b : a; }, caps[0]);
     var effective = bottleneck.effective;
     var gap = demand - effective;
     var wip = demand * v.cycle;
     var weeks = Math.max(1, Math.ceil(v.workdays / 5));
     var perWeek = v.target / weeks;
-    var weekRows = [];
-    var cum = 0;
+    var weekRows = [], cum = 0;
     for (var i = 1; i <= weeks; i++) {
       cum += perWeek;
       weekRows.push({ week: i, target: perWeek, shootDays: Math.min(5, v.workdays - (i - 1) * 5), daily: demand, cum: cum });
@@ -846,20 +573,18 @@
       '<div><span>所需周期</span><b>' + r.v.cycle + ' 天 / 条</b></div></div>' +
       '<div class="breakdown">' + r.caps.map(function (c) {
         var p = Math.round(c.cap / maxCap * 100);
-        var dp = Math.round(r.demand / maxCap * 100);
         return '<div class="bar-row"><span class="bl">' + c.name + '</span><div class="track"><i class="' + (c.key === r.bottleneck.key ? 'c2' : 'c1') + '" style="width:' + p + '%"></i></div><span class="bv">' + c.cap + ' 条 / 天</span></div>';
       }).join('') + '</div>' +
       '<div class="rc-note">' + (r.feasible ? '当前产能可覆盖目标。把缓冲留出来，用来应对临时改稿与补拍。' : '建议：提升「' + r.bottleneck.name + '」产能、增加工作日、改批量节拍或外包部分环节；不要用加班硬顶。') + '</div>' +
       '<div class="sens-table"><table><thead><tr><th>周次</th><th>目标</th><th>拍摄日</th><th>累计</th></tr></thead><tbody>' +
-      r.weekRows.map(function (w) {
-        return '<tr><td>W' + w.week + '</td><td>' + Math.round(w.target) + '</td><td>' + w.shootDays + '</td><td>' + Math.round(w.cum) + '</td></tr>';
-      }).join('') + '</tbody></table></div>' +
+      r.weekRows.map(function (w) { return '<tr><td>W' + w.week + '</td><td>' + Math.round(w.target) + '</td><td>' + w.shootDays + '</td><td>' + Math.round(w.cum) + '</td></tr>'; }).join('') +
+      '</tbody></table></div>' +
       '<div class="rc-actions"><button class="btn" data-action="export" data-kind="schedule">导出排期 CSV</button>' +
       '<button class="btn" data-action="tool-reset" data-tool="schedule">恢复默认</button></div></div>';
   }
   function scheduleFormHTML() {
     var s = state.tools.schedule;
-    return '<form class="tool-form" id="schedule-form" autocomplete="off"><h3>千条级排期</h3>' +
+    return '<form class="tool-form" id="schedule-form" autocomplete="off"><h3>批量视频排期</h3>' +
       '<p class="tf-desc">不要先排日期，先算产能。输入月目标与各环节日产能，系统会找出瓶颈。</p>' +
       '<div class="field-row-3">' + field('s-target', '月目标', '条', s.target) + field('s-workdays', '工作日', '天', s.workdays) + field('s-cycle', '单条周期', '天', s.cycle) + '</div>' +
       '<div class="field-row-3">' + field('s-buffer', '缓冲', '%', s.buffer) + field('s-script', '脚本产能', '条 / 天', s.caps.script) + field('s-shoot', '拍摄产能', '条 / 天', s.caps.shoot) + '</div>' +
@@ -878,26 +603,18 @@
     var fee = producer * v.fee / 100;
     var net = producer - fee;
     var totalCost = v.prod + v.mkt;
-    var profit = net - totalCost;
+    var profit = net - v.mkt - v.prod;
     var denom = (1 - v.taxRate / 100) * (v.share / 100) * (1 - v.fee / 100);
     var breakeven = denom > 0 ? totalCost / denom : 0;
     var roi = totalCost > 0 ? (profit / totalCost) * 100 : 0;
     var mktRecoup = Math.min(Math.max(net, 0), v.mkt);
     var afterMkt = net - mktRecoup;
     var prodRecoup = Math.min(Math.max(afterMkt, 0), v.prod);
-    var investorProfit = net - v.mkt - v.prod;
-    return {
-      v: v, netBox: netBox, producer: producer, fee: fee, net: net, totalCost: totalCost,
-      profit: profit, breakeven: breakeven, roi: roi, mktRecoup: mktRecoup,
-      prodRecoup: prodRecoup, investorProfit: investorProfit
-    };
+    return { v: v, netBox: netBox, producer: producer, fee: fee, net: net, totalCost: totalCost, profit: profit, breakeven: breakeven, roi: roi, mktRecoup: mktRecoup, prodRecoup: prodRecoup, investorProfit: profit };
   }
   function recoupResultHTML(r) {
     var max = Math.max(r.v.box, 1);
-    var rows = [
-      ['总票房', r.v.box, 'c1'], ['可分账', r.netBox, 'c1'], ['制片方', r.producer, 'c3'],
-      ['发行代理费', r.fee, 'c2'], ['净分账', r.net, 'c3'], ['宣发回收', r.mktRecoup, 'c4'], ['制作回收', r.prodRecoup, 'c4'], ['利润', r.investorProfit, 'c4']
-    ];
+    var rows = [['总票房', r.v.box, 'c1'], ['可分账', r.netBox, 'c1'], ['制片方', r.producer, 'c3'], ['发行代理费', r.fee, 'c2'], ['净分账', r.net, 'c3'], ['宣发回收', r.mktRecoup, 'c4'], ['制作回收', r.prodRecoup, 'c4'], ['利润', r.investorProfit, 'c4']];
     var sens = [0.5, 0.75, 1, 1.25, 1.5].map(function (m) {
       var box = r.v.box * m;
       var net = box * (1 - r.v.taxRate / 100) * (r.v.share / 100) * (1 - r.v.fee / 100);
@@ -934,31 +651,26 @@
   }
 
   VIEWS.tools = function () {
-    var r = computeRecoup();
-    var b = computeBudget();
-    var s = computeSchedule();
+    var b = computeBudget(), s = computeSchedule(), r = computeRecoup();
     return {
-      html: pageHead('TOOLKIT', '制片工具箱', '三个最常用的算账模型：单条成本、千条产能、票房回本。所有计算在你的浏览器本地完成，不上传任何数据。',
+      html: pageHead('TOOLKIT', '制片工具箱', '三个最常用的算账模型：单条成本、批量产能、票房回本。所有计算在浏览器本地完成，不上传数据。',
         '<a class="btn ghost" href="#/glossary">看不懂术语？查词典</a>') +
         '<div class="tool-nav"><a href="#tool-budget" data-action="jump" data-target="tool-budget">01 短视频预算</a>' +
-        '<a href="#tool-schedule" data-action="jump" data-target="tool-schedule">02 千条级排期</a>' +
+        '<a href="#tool-schedule" data-action="jump" data-target="tool-schedule">02 批量排期</a>' +
         '<a href="#tool-recoup" data-action="jump" data-target="tool-recoup">03 票房分账</a>' +
-        '<a href="#tool-jd" data-action="jump" data-target="tool-jd">04 岗位工具</a>' +
-        '<a href="#tool-templates" data-action="jump" data-target="tool-templates">05 Excel 模板</a></div>' +
-
+        '<a href="#tool-templates" data-action="jump" data-target="tool-templates">04 Excel 模板</a></div>' +
         '<section class="tool-panel" id="tool-budget">' + budgetFormHTML() + '<div id="budget-result">' + budgetResultHTML(b) + '</div></section>' +
         '<section class="tool-panel" id="tool-schedule">' + scheduleFormHTML() + '<div id="schedule-result">' + scheduleResultHTML(s) + '</div></section>' +
         '<section class="tool-panel" id="tool-recoup">' + recoupFormHTML() + '<div id="recoup-result">' + recoupResultHTML(r) + '</div></section>' +
 
-        '<section class="sec" id="tool-jd"><div class="sec-head"><h3>岗位工具包</h3><span class="sec-no">JD TOOLKIT / 6 TABLES</span></div>' +
-        '<p class="small muted" style="margin-bottom:14px">招聘要求里的“表格、排期、台账、进度追踪”，落到工作里就是这 6 张表。全部已做进「执行制片工作台.xlsx」。</p>' +
-        '<div class="grid grid-3">' + DATA.jdTools.map(function (t) {
+        '<section class="sec" id="tool-tables"><div class="sec-head"><h3>制片工作六件套</h3><span class="sec-no">6 TABLES</span></div>' +
+        '<p class="small muted" style="margin-bottom:14px">排期、台账、资源库、风险、验收、复盘——每一张都可以先用 Excel 跑起来，再换成飞书 / Notion。</p>' +
+        '<div class="grid grid-3">' + DATA.toolTables.map(function (t) {
           return '<div class="card pad-sm"><div class="eyebrow">TOOL ' + esc(t.icon) + ' · ' + esc(t.format) + '</div>' +
             '<h4 style="font:600 18px var(--serif);margin:8px 0 5px">' + esc(t.name) + '</h4>' +
             '<p class="small muted" style="line-height:1.75;min-height:44px">' + esc(t.use) + '</p>' +
             '<div class="tags" style="margin-top:8px">' + t.fields.slice(0, 6).map(function (f) { return '<span class="tag">' + esc(f) + '</span>'; }).join('') + '</div></div>';
-        }).join('') + '</div>' +
-        '<div class="insight-box green" style="margin-top:14px"><b>不会用？</b>先看“进度台账”和“风险登记”两张：一张管交付，一张管意外。面试时把这两张表讲清楚，比说“我很细心”有用得多。</div></section>' +
+        }).join('') + '</div></section>' +
 
         '<section class="sec" id="tool-templates"><div class="sec-head"><h3>配套 Excel 模板</h3><span class="sec-no">DOWNLOAD / XLSX</span></div>' +
         '<div class="template-grid">' + DATA.templates.map(function (t) {
@@ -966,44 +678,30 @@
             '<p>' + esc(t.desc) + '</p><span class="dl"><span>下载 .xlsx</span><span>↓</span></span></a>';
         }).join('') + '</div>' +
         '<p class="small muted" style="margin-top:12px">模板内的黄色单元格是输入项，其余带公式；下载后用 Excel / WPS 打开即可。</p></section>' +
-
-        '<div class="quote-card" style="margin-top:28px"><span class="qmark">“</span><div><p>不要用“我很细心”证明你能做执行制片，用一张 1000 条的排期表和一张单条成本表证明。</p><cite>—— 工具箱使用说明</cite></div></div>',
-
+        '<div class="quote-card" style="margin-top:28px"><span class="qmark">“</span><div><p>不要用“我很细心”证明你能做制片，用一张排期表、一张成本表和一张验收单证明。</p><cite>—— 工具箱使用说明</cite></div></div>',
       mount: function () {
         var bf = $('#budget-form');
-        if (bf) {
-          bf.addEventListener('input', function () {
-            state.tools.budget = readBudgetForm();
-            save();
-            $('#budget-result').innerHTML = budgetResultHTML(computeBudget());
-          });
-        }
+        if (bf) bf.addEventListener('input', function () {
+          state.tools.budget = readBudgetForm(); save();
+          $('#budget-result').innerHTML = budgetResultHTML(computeBudget());
+        });
         var sf = $('#schedule-form');
-        if (sf) {
-          sf.addEventListener('input', function () {
-            state.tools.schedule = readScheduleForm();
-            save();
-            $('#schedule-result').innerHTML = scheduleResultHTML(computeSchedule());
-          });
-        }
+        if (sf) sf.addEventListener('input', function () {
+          state.tools.schedule = readScheduleForm(); save();
+          $('#schedule-result').innerHTML = scheduleResultHTML(computeSchedule());
+        });
         var rf = $('#recoup-form');
-        if (rf) {
-          rf.addEventListener('input', function () {
-            state.tools.recoup = readRecoupForm();
-            save();
-            $('#recoup-result').innerHTML = recoupResultHTML(computeRecoup());
-          });
-        }
+        if (rf) rf.addEventListener('input', function () {
+          state.tools.recoup = readRecoupForm(); save();
+          $('#recoup-result').innerHTML = recoupResultHTML(computeRecoup());
+        });
       }
     };
   };
-
   function readBudgetForm() {
-    var staff = $$('.staff-row').map(function (row) {
-      return { role: row.getAttribute('data-role'), n: num($('.s-n', row).value), pay: num($('.s-pay', row).value) };
-    });
     return {
-      count: num($('#b-count').value), shootDays: num($('#b-shootDays').value), staff: staff,
+      count: num($('#b-count').value), shootDays: num($('#b-shootDays').value),
+      staff: $$('.staff-row').map(function (row) { return { role: row.getAttribute('data-role'), n: num($('.s-n', row).value), pay: num($('.s-pay', row).value) }; }),
       venue: num($('#b-venue').value), gear: num($('#b-gear').value), meal: num($('#b-meal').value),
       props: num($('#b-props').value), actor: num($('#b-actor').value),
       edit: num($('#b-edit').value), pack: num($('#b-pack').value), voice: num($('#b-voice').value),
@@ -1013,9 +711,7 @@
   function readScheduleForm() {
     return {
       target: num($('#s-target').value), workdays: num($('#s-workdays').value), cycle: num($('#s-cycle').value), buffer: num($('#s-buffer').value),
-      caps: {
-        script: num($('#s-script').value), shoot: num($('#s-shoot').value), edit: num($('#s-edit').value), review: num($('#s-review').value)
-      }
+      caps: { script: num($('#s-script').value), shoot: num($('#s-shoot').value), edit: num($('#s-edit').value), review: num($('#s-review').value) }
     };
   }
   function readRecoupForm() {
@@ -1025,7 +721,7 @@
     };
   }
 
-  /* ---------- 视图：术语词典 ---------- */
+  /* ---------- 术语词典 ---------- */
   function glossaryCategories() {
     var cats = ['全部'];
     DATA.glossary.forEach(function (g) { if (cats.indexOf(g.cat) === -1) cats.push(g.cat); });
@@ -1035,9 +731,7 @@
     var q = ($('#glossary-search') && $('#glossary-search').value || '').trim().toLowerCase();
     var cat = state.ui.glossaryCat || '全部';
     return DATA.glossary.filter(function (g) {
-      var okCat = cat === '全部' || g.cat === cat;
-      var okQ = !q || (g.t + g.en + g.d + g.cat).toLowerCase().indexOf(q) > -1;
-      return okCat && okQ;
+      return (cat === '全部' || g.cat === cat) && (!q || (g.t + g.en + g.d + g.cat).toLowerCase().indexOf(q) > -1);
     });
   }
   function glossaryGridHTML() {
@@ -1050,111 +744,25 @@
   }
   VIEWS.glossary = function () {
     var cats = glossaryCategories();
-    var count = DATA.glossary.length;
     return {
       html: pageHead('GLOSSARY', '术语词典', '制片人的黑话与硬概念。看不懂预算表、合同或发行方案时，先来这里查。',
-        '<span class="tag">' + count + ' 个词条</span>') +
+        '<span class="tag">' + DATA.glossary.length + ' 个词条</span>') +
         '<div class="glossary-toolbar"><div class="search-box"><span class="sicon" aria-hidden="true"></span><input id="glossary-search" type="search" placeholder="搜索术语 / 英文 / 解释" autocomplete="off"></div>' +
         '<div class="cat-chips" id="cat-chips">' + cats.map(function (c) {
           return '<button class="cat-chip' + (state.ui.glossaryCat === c ? ' active' : '') + '" data-action="cat" data-cat="' + esc(c) + '">' + esc(c) + '</button>';
-        }).join('') + '</div><span class="glossary-count" id="glossary-count">' + count + ' 条</span></div>' +
+        }).join('') + '</div><span class="glossary-count" id="glossary-count">' + DATA.glossary.length + ' 条</span></div>' +
         '<div class="glossary-grid" id="glossary-grid">' + glossaryGridHTML() + '</div>',
       mount: function () {
         var s = $('#glossary-search');
-        if (s) {
-          s.addEventListener('input', function () {
-            $('#glossary-grid').innerHTML = glossaryGridHTML();
-            var n = glossaryFiltered().length;
-            $('#glossary-count').textContent = n + ' 条';
-          });
-        }
+        if (s) s.addEventListener('input', function () {
+          $('#glossary-grid').innerHTML = glossaryGridHTML();
+          $('#glossary-count').textContent = glossaryFiltered().length + ' 条';
+        });
       }
     };
   };
 
-  /* ---------- 视图：我的档案 ---------- */
-  function resumeScanHTML() {
-    var text = (state.resumeText || '').toLowerCase();
-    var totalW = 0, hitW = 0;
-    var hits = [], misses = [];
-    DATA.scanKeywords.forEach(function (k) {
-      totalW += k.w;
-      var hit = text.indexOf(k.k.toLowerCase()) > -1;
-      if (hit) { hitW += k.w; hits.push(k); } else { misses.push(k); }
-    });
-    var score = totalW ? Math.round(hitW / totalW * 100) : 0;
-    var numbers = (text.match(/\d+(\.\d+)?\s*(%|万|条|部|人|天|个|年|月)?/g) || []).length;
-    var missTop = misses.slice().sort(function (a, b) { return b.w - a.w; }).slice(0, 10);
-    return '<div class="resume-analyze"><div class="ra-head"><div><div class="eyebrow">RESUME SCAN</div><div class="ra-score">' + score + '<small>% 关键词覆盖</small></div></div>' +
-      '<div class="small muted" style="text-align:right">命中 ' + hits.length + ' / ' + DATA.scanKeywords.length + ' 个关键词<br>检测到 ' + numbers + ' 处数字 / 指标</div></div>' +
-      '<div class="kw-title">已命中</div><div class="kw-list">' + (hits.length ? hits.map(function (k) { return '<span class="kw hit">' + esc(k.k) + '</span>'; }).join('') : '<span class="small muted">暂无</span>') + '</div>' +
-      '<div class="kw-title">还缺（按岗位重要度排序）</div><div class="kw-list">' + (missTop.length ? missTop.map(function (k) { return '<span class="kw miss">' + esc(k.k) + '</span>'; }).join('') : '<span class="small muted">全部覆盖</span>') + '</div>' +
-      '<p class="small muted" style="margin-top:12px">' + (numbers < 6 ? '量化数据偏少：每条经历尽量补上“多少条 / 多少人 / 多少天 / 多少 %”。' : '数字量不错，继续确保每个数字都能在面试中解释来源。') +
-      ' 关键词不是让你堆词，而是提醒你：简历里要有“排期、台账、交付、供应商、成本、风险”这些制片语言。</p></div>';
-  }
-  VIEWS.profile = function () {
-    var p = state.profile;
-    var units = learnedCount();
-    var tasks = 0, bests = 0;
-    DATA.course.forEach(function (c) { if (dayData(c.id).task) tasks++; bests += quizStats(c.id).best; });
-    var done = DATA.course.filter(function (c) { return dayComplete(c.id); }).length;
-    return {
-      html: pageHead('PROFILE', '我的档案', '所有数据只保存在这台电脑的浏览器里。简历与自评可以随时修改，岗位匹配会同步更新。',
-        DATA.resume.pdf ? '<a class="btn ghost" href="' + encodeURI(DATA.resume.pdf) + '" target="_blank">打开原始简历 PDF</a>' : '') +
-        '<section class="profile-hero"><div class="big-avatar">' + esc((p.name || '我').slice(0, 1)) + '</div>' +
-        '<div><h3>' + esc(p.name) + '</h3><p>' + esc(p.current) + (p.city ? ' · ' + esc(p.city) : '') + ' · ' + (PUBLIC ? '多部剧集经验' : esc(DATA.resume.years) + '经验') + ' · 目标：' + esc(p.target) + '</p>' +
-        '<div class="tags"><span class="tag red">' + esc(p.salary) + '</span>' +
-        (PUBLIC
-          ? '<span class="tag">公开版 · 匿名</span><span class="tag green">视效统筹背景</span>'
-          : '<span class="tag">' + esc(DATA.resume.education) + '</span><span class="tag">' + esc(p.availability) + '</span><span class="tag green">多个项目</span><span class="tag green">多部平台 S 级</span>') +
-        '</div></div>' +
-        '<div class="ph-side">' +
-        (p.phone ? 'PHONE<br>' + esc(p.phone) : '') +
-        (p.phone && p.email ? '<br><br>' : '') +
-        (p.email ? 'EMAIL<br>' + esc(p.email) : '') +
-        (!p.phone && !p.email ? '公开版已隐藏联系方式' : '') +
-        '</div></section>' +
-
-        '<div class="stat-mini-grid" style="margin-top:18px">' +
-        '<div class="stat-mini"><b>' + units + '</b><span>已掌握单元 / 40</span></div>' +
-        '<div class="stat-mini"><b>' + tasks + '</b><span>已完成实战任务</span></div>' +
-        '<div class="stat-mini"><b>' + bests + '</b><span>自测最佳总题数 / 20</span></div>' +
-        '<div class="stat-mini"><b>' + done + '</b><span>已完成天数 / 5</span></div></div>' +
-
-        '<section class="sec"><div class="sec-head"><h3>基本信息</h3><span class="sec-no">EDITABLE</span></div>' +
-        '<form class="card" id="profile-form"><div class="field-row-3">' +
-        '<div class="field"><label>姓名</label><input class="input" id="p-name" value="' + esc(p.name) + '"></div>' +
-        '<div class="field"><label>当前职位</label><input class="input" id="p-current" value="' + esc(p.current) + '"></div>' +
-        '<div class="field"><label>目标岗位</label><input class="input" id="p-target" value="' + esc(p.target) + '"></div></div>' +
-        '<div class="field-row-3"><div class="field"><label>城市</label><input class="input" id="p-city" value="' + esc(p.city) + '"></div>' +
-        '<div class="field"><label>期望薪资</label><input class="input" id="p-salary" value="' + esc(p.salary) + '"></div>' +
-        '<div class="field"><label>到岗时间</label><input class="input" id="p-availability" value="' + esc(p.availability) + '"></div></div>' +
-        '<div class="field-row"><div class="field"><label>电话</label><input class="input" id="p-phone" value="' + esc(p.phone) + '"></div>' +
-        '<div class="field"><label>邮箱</label><input class="input" id="p-email" value="' + esc(p.email) + '"></div></div>' +
-        '<div class="field"><label>一句话定位</label><textarea class="input" id="p-summary" rows="4">' + esc(p.summary) + '</textarea></div>' +
-        '<button class="btn" type="button" data-action="save-profile">保存档案</button></form></section>' +
-
-        '<section class="sec"><div class="sec-head"><h3>简历关键词体检</h3><span class="sec-no">JD KEYWORDS</span></div>' +
-        '<div class="card"><p class="small muted" style="margin-bottom:10px">把简历文本粘在下面，点“开始体检”。系统会对照目标岗位关键词，标出已命中和缺失项（只在本地计算）。</p>' +
-        '<textarea class="input" id="resume-text" rows="9" placeholder="粘贴简历文本...">' + esc(state.resumeText) + '</textarea>' +
-        '<div class="data-actions"><button class="btn" data-action="scan-resume">开始体检</button>' +
-        '<button class="btn ghost" data-action="save-resume">保存简历文本</button></div>' +
-        '<div id="scan-result" style="margin-top:14px">' + resumeScanHTML() + '</div></div></section>' +
-
-        '<section class="sec"><div class="sec-head"><h3>数据管理</h3><span class="sec-no">LOCAL ONLY</span></div>' +
-        '<div class="card"><p class="small muted">学习进度、能力自评、工具参数与简历文本都保存在本机浏览器（localStorage）。换电脑或清缓存前，先导出备份。</p>' +
-        '<div class="data-actions"><button class="btn ghost" data-action="export-data">导出全部数据 JSON</button>' +
-        '<button class="btn ghost" data-action="import-data">导入数据 JSON</button>' +
-        '<button class="btn ghost danger" data-action="reset-progress">清空学习进度</button></div>' +
-        '<p class="small muted" style="margin-top:10px">“清空学习进度”不会删除个人档案与能力自评。</p></div></section>' +
-
-        '<div class="quote-card" style="margin-top:26px"><span class="qmark">“</span><div><p>' + (PUBLIC
-          ? '把经历从“我参与过”翻译成“我负责过什么、解决了什么问题、结果如何”。'
-          : '你已经有 多部作品。接下来要做的，是把它们从“我参与过”翻译成“我负责过什么、解决了什么问题、结果如何”。') + '</p><cite>—— 档案页笔记</cite></div></div>'
-    };
-  };
-
-  /* ---------- 交互：全局 ---------- */
+  /* ---------- 交互 ---------- */
   function toggleUnit(dayId, unitId) {
     openUnits[unitId] = !openUnits[unitId];
     var el = $('.unit[data-unit="' + unitId + '"]');
@@ -1164,9 +772,8 @@
       if (btn) btn.setAttribute('aria-expanded', openUnits[unitId] ? 'true' : 'false');
     }
   }
-  function toggleLearn(dayId, unitId, btn) {
-    var d = dayData(dayId);
-    var i = d.learned.indexOf(unitId);
+  function toggleLearn(dayId, unitId) {
+    var d = dayData(dayId), i = d.learned.indexOf(unitId);
     if (i > -1) d.learned.splice(i, 1); else d.learned.push(unitId);
     save();
     var el = $('.unit[data-unit="' + unitId + '"]');
@@ -1179,6 +786,16 @@
     if (bar) bar.style.width = p + '%';
     if (txt) txt.textContent = p + '%';
     updateRail();
+  }
+  function updateReviewScores() {
+    if (currentRoute !== 'review') return;
+    DATA.course.forEach(function (day) {
+      var q = quizStats(day.id), el = $('#review-score-' + day.id);
+      if (el) el.textContent = '已答 ' + q.answered + '/' + q.total + ' · 答对 ' + q.correct;
+    });
+    var t = reviewTotals();
+    var total = $('#review-total');
+    if (total) total.textContent = '已答 ' + t.answered + ' / ' + t.total + ' 题 · 答对 ' + t.correct;
   }
   function answerQuiz(dayId, qi, oi, btn) {
     var d = dayData(dayId);
@@ -1202,12 +819,16 @@
     var score = $('#quiz-score');
     if (score) score.innerHTML = '已答 <b>' + st.answered + '</b>/' + st.total + ' · 最佳 <b>' + (d.quiz.best || 0) + '</b>';
     updateDayProgress(dayId);
+    updateReviewScores();
   }
   function resetQuiz(dayId) {
     var d = dayData(dayId);
     d.quiz.answers = {};
-    save();
-    rerender();
+    save(); rerender();
+  }
+  function resetReview() {
+    DATA.course.forEach(function (c) { var d = dayData(c.id); d.quiz.answers = {}; d.quiz.best = 0; });
+    save(); rerender(); toast('已清空全部自测');
   }
   function openVideo(dayId) {
     if (PUBLIC) { toast('课程视频仅本地学习使用，公开版不包含视频文件'); return; }
@@ -1237,64 +858,6 @@
       navigator.clipboard.writeText(text).then(function () { toast('已复制路径'); }, fallback);
     } else fallback();
   }
-  function rateSkill(skillId, value) {
-    state.skills[skillId] = clamp(value, 0, 4);
-    save();
-    rerender();
-  }
-  function saveProfile() {
-    state.profile.name = $('#p-name').value.trim() || '我';
-    state.profile.current = $('#p-current').value.trim();
-    state.profile.target = $('#p-target').value.trim();
-    state.profile.city = $('#p-city').value.trim();
-    state.profile.salary = $('#p-salary').value.trim();
-    state.profile.availability = $('#p-availability').value.trim();
-    state.profile.phone = $('#p-phone').value.trim();
-    state.profile.email = $('#p-email').value.trim();
-    state.profile.summary = $('#p-summary').value.trim();
-    save();
-    toast('档案已保存');
-    rerender();
-  }
-  function saveResumeText() {
-    state.resumeText = $('#resume-text').value;
-    save();
-    toast('简历文本已保存');
-  }
-  function importData() {
-    var input = document.createElement('input');
-    input.type = 'file'; input.accept = 'application/json,.json';
-    input.onchange = function () {
-      var f = input.files && input.files[0];
-      if (!f) return;
-      var reader = new FileReader();
-      reader.onload = function () {
-        try {
-          var obj = JSON.parse(reader.result);
-          var next = obj.state || obj;
-          if (!next || !next.progress) throw new Error('文件缺少进度数据');
-          localStorage.setItem(STORE, JSON.stringify(next));
-          state = loadState();
-          toast('导入成功');
-          render();
-        } catch (e) { toast('导入失败：' + e.message); }
-      };
-      reader.readAsText(f);
-    };
-    input.click();
-  }
-  function exportAll() {
-    download('制片舱-数据备份-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ exportedAt: new Date().toISOString(), state: state }, null, 2), 'application/json');
-  }
-  function resetProgress() {
-    if (!confirm('确定清空 5 天的学习进度、自测与任务勾选吗？个人档案和能力自评不会删除。')) return;
-    state.progress = { days: {} };
-    save();
-    toast('学习进度已清空');
-    rerender();
-  }
-
-  /* ---------- 导出 CSV ---------- */
   function exportCSV(kind) {
     var rows = [];
     if (kind === 'budget') {
@@ -1307,12 +870,8 @@
       var s = computeSchedule();
       rows = [['周次', '目标条数', '拍摄日', '日交付', '累计']];
       s.weekRows.forEach(function (w) { rows.push(['W' + w.week, Math.round(w.target), w.shootDays, Math.round(w.daily), Math.round(w.cum)]); });
-      rows.push([]);
-      rows.push(['需求日产能', s.demand.toFixed(1)]);
-      rows.push(['有效日产能', s.effective.toFixed(1)]);
-      rows.push(['瓶颈', s.bottleneck.name]);
-      rows.push(['WIP', Math.round(s.wip)]);
-      download('千条级排期-' + new Date().toISOString().slice(0, 10) + '.csv', csv(rows));
+      rows.push([], ['需求日产能', s.demand.toFixed(1)], ['有效日产能', s.effective.toFixed(1)], ['瓶颈', s.bottleneck.name], ['WIP', Math.round(s.wip)]);
+      download('批量视频排期-' + new Date().toISOString().slice(0, 10) + '.csv', csv(rows));
     } else if (kind === 'recoup') {
       var rr = computeRecoup();
       rows = [['指标', '数值（万元）'], ['制作成本', rr.v.prod], ['宣发成本', rr.v.mkt], ['总投入', rr.totalCost],
@@ -1322,33 +881,23 @@
       download('电影票房分账-' + new Date().toISOString().slice(0, 10) + '.csv', csv(rows));
     }
   }
-
-  /* ---------- 全局事件 ---------- */
   function handleAction(e) {
     var el = e.target.closest('[data-action]');
     if (!el) return;
     var action = el.getAttribute('data-action');
-    if (action !== 'jump' && el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href').charAt(0) !== '#') return;
     switch (action) {
       case 'toggle-unit': e.preventDefault(); toggleUnit(el.getAttribute('data-day'), el.getAttribute('data-unit')); break;
-      case 'toggle-learn': e.preventDefault(); e.stopPropagation(); toggleLearn(el.getAttribute('data-day'), el.getAttribute('data-unit'), el); break;
+      case 'toggle-learn': e.preventDefault(); e.stopPropagation(); toggleLearn(el.getAttribute('data-day'), el.getAttribute('data-unit')); break;
       case 'answer': e.preventDefault(); answerQuiz(el.getAttribute('data-day'), +el.getAttribute('data-q'), +el.getAttribute('data-i'), el); break;
       case 'quiz-reset': e.preventDefault(); resetQuiz(el.getAttribute('data-day')); break;
+      case 'review-reset': e.preventDefault(); resetReview(); break;
       case 'play-video': e.preventDefault(); openVideo(el.getAttribute('data-day')); break;
       case 'close-modal': e.preventDefault(); closeModal(); break;
       case 'copy-path': e.preventDefault(); copyText(el.getAttribute('data-path')); break;
-      case 'rate': e.preventDefault(); rateSkill(el.getAttribute('data-skill'), +el.getAttribute('data-value')); break;
-      case 'reset-skills': e.preventDefault(); state.skills = defaultSkills(); save(); rerender(); toast('已恢复简历初评'); break;
-      case 'reset-progress': e.preventDefault(); resetProgress(); break;
       case 'tool-reset': e.preventDefault(); state.tools[el.getAttribute('data-tool')] = clone(DATA.defaults[el.getAttribute('data-tool')]); save(); rerender(); toast('已恢复默认参数'); break;
       case 'export': e.preventDefault(); exportCSV(el.getAttribute('data-kind')); break;
       case 'jump': e.preventDefault(); var t = document.getElementById(el.getAttribute('data-target')); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
       case 'cat': e.preventDefault(); state.ui.glossaryCat = el.getAttribute('data-cat'); save(); rerender(); break;
-      case 'save-profile': e.preventDefault(); saveProfile(); break;
-      case 'save-resume': e.preventDefault(); saveResumeText(); break;
-      case 'scan-resume': e.preventDefault(); state.resumeText = $('#resume-text').value; save(); $('#scan-result').innerHTML = resumeScanHTML(); toast('体检完成'); break;
-      case 'export-data': e.preventDefault(); exportAll(); break;
-      case 'import-data': e.preventDefault(); importData(); break;
       default: break;
     }
   }
@@ -1357,8 +906,7 @@
     if (el.getAttribute && el.getAttribute('data-action') === 'toggle-task') {
       var dayId = el.getAttribute('data-day');
       dayData(dayId).task = el.checked;
-      save();
-      updateDayProgress(dayId);
+      save(); updateDayProgress(dayId);
     }
   }
   function openNav() { document.body.classList.add('nav-open'); var b = $('#menu-btn'); if (b) b.setAttribute('aria-expanded', 'true'); }
@@ -1368,35 +916,22 @@
     var l = $('#theme-label');
     if (l) l.textContent = state.theme === 'dark' ? '纸张模式' : '放映厅模式';
   }
-  function toggleTheme() {
-    state.theme = state.theme === 'dark' ? 'light' : 'dark';
-    save(); applyTheme();
-  }
+  function toggleTheme() { state.theme = state.theme === 'dark' ? 'light' : 'dark'; save(); applyTheme(); }
 
   function init() {
-    applyTheme();
-    updateRail();
+    applyTheme(); updateRail();
     var mb = $('#menu-btn');
     if (mb) mb.addEventListener('click', function () { document.body.classList.contains('nav-open') ? closeNav() : openNav(); });
-    var scrim = $('#scrim');
-    if (scrim) scrim.addEventListener('click', closeNav);
-    ['#theme-toggle', '#theme-toggle-top'].forEach(function (s) {
-      var b = $(s); if (b) b.addEventListener('click', toggleTheme);
-    });
+    var scrim = $('#scrim'); if (scrim) scrim.addEventListener('click', closeNav);
+    ['#theme-toggle', '#theme-toggle-top'].forEach(function (s) { var b = $(s); if (b) b.addEventListener('click', toggleTheme); });
     $$('.nav-item').forEach(function (a) { a.addEventListener('click', closeNav); });
     document.addEventListener('click', handleAction);
     document.addEventListener('change', handleChange);
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { closeModal(); closeNav(); }
-    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeModal(); closeNav(); } });
     window.addEventListener('hashchange', function () { closeNav(); render(); });
     if (!location.hash) history.replaceState(null, '', '#/home');
     render();
   }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 })();
